@@ -1,0 +1,24 @@
+# Registry: the repos the scheduled routines (digest, daily routine,
+# weekly metrics) read, and the settings of those routines.
+# Copy this file to config/repos.yml in the central repo and fill it in.
+#
+# Every setting below is optional; the value shown is the default.
+
+# Time zone for business days (daily routine) and week bounds (metrics).
+timezone: America/Sao_Paulo
+
+# The daily routine posts a full-queue card when a repo has this many
+# open, non-draft PRs or more.
+backlog_threshold: 25
+
+# A PR counts as stale after this many days out of draft.
+stale_days: 7
+
+# owner/repo: settings of that repo.
+# base is the integration branch. Weekly metrics count merges into it;
+# a repo without base is skipped by the metrics, never defaulted to main.
+repos:
+  org/web-app:
+    base: develop
+  org/api:
+    base: main

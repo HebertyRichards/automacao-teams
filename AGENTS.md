@@ -1,0 +1,80 @@
+# AGENTS.md
+
+Template that notifies Microsoft Teams about GitHub PRs (via GitHub Actions) and deploys (via Jenkins), posting to Power Automate flows. Python 3.12, no server.
+
+## Read before changing anything
+
+1. `CONTEXT.md`: vocabulary. Use these names in code, comments and cards.
+2. `docs/PRD.md`: BR-NNN rules, accept criteria, status of each rule.
+3. `docs/adr/`: decisions already made. Do not contradict an accepted ADR in silence; if the change needs it, stop and ask.
+
+`README.md` is outdated: it describes the earlier copy-per-repo design with the pinned list, and it is not a source of truth. Do not read it for rules and do not edit it. It gets rewritten from the PRD after the BRs are implemented.
+
+## Spec before code
+
+- A new or changed rule goes into `docs/PRD.md` first, with a BR-NNN id, an accept criterion and a refused case. Code comes after.
+- An architecture decision (dependency, new secret, new workflow, change of usage model) becomes a new ADR in `docs/adr/` and one line in `docs/adr/README.md`.
+- When you finish a BR, update its status in the PRD (`done`, `partial`, `todo`) and its "Today" line with `file:line`.
+- A new domain term goes into `CONTEXT.md`.
+
+## Project rules
+
+- Neutrality (BR-015). Code, comments, docs and examples do not name a company, client, tenant or other repo. Examples use `example.com`, `org/repo`, `jane`. Real data lives only in `config/` and in secrets.
+- Do not copy comments or texts from other projects. Write the ones here from the PRD.
+- Cost (ADR-0002). A filter that can be expressed with the payload goes in the job `if:`, with a comment citing the BR. Never add `schedule` to a workflow called by the project repos. Never add an event to `on:` without a matching BR.
+- Best-effort (BR-012). A notification error on a PR event is logged and the process exits 0. A scheduled routine exits with an error only when all repos failed.
+- Nothing is stored between runs: no repo variable, no file, no message id (ADR-0003).
+- Pin third-party actions by SHA, with the version in a comment.
+- Never log a secret or an email. A GitHub login is fine.
+- A new Python dependency needs an ADR.
+- Docs, code comments, log messages and card text are in English.
+
+## Structure
+
+```
+.github/workflows/           workflows (today: notify.yml, still on the old model)
+src/main.py                  entry point; routes by event or deploy mode
+src/models.py                GitHub payloads (Pydantic)
+src/settings.py              environment variables
+src/cards.py                 Adaptive Cards
+src/teams.py                 POST to the Power Automate flows
+src/mapping.py               reads config/user-map.yml
+src/sso.py                   login to email via SAML SSO
+src/github_pr.py             open PRs (REST API)
+src/deploy.py                commits of the deploy range
+config/user-map.yml          user map of this installation (real data)
+config/user-map.example.yml  user map template, neutral
+config/repos.example.yml     registry template, neutral
+Jenkinsfile                  example deploy notification
+docs/PRD.md                  business rules
+docs/adr/                    decisions
+```
+
+The target design (central repo, stub, registry, scheduled routines) is in the PRD, section 4, and in ADR-0001.
+
+## Commands
+
+```bash
+pip install -r requirements.txt
+python -m py_compile src/*.py                     # minimum check
+
+# simulate a PR event with a saved payload
+GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH=/tmp/event.json \
+GITHUB_REPOSITORY=org/repo USER_MAP_PATH=config/user-map.yml \
+TEAMS_CHANNEL_WEBHOOK=... python src/main.py
+
+# simulate a deploy
+NOTIFY_MODE=deploy GITHUB_REPOSITORY=org/repo GITHUB_TOKEN=... \
+DEPLOY_HEAD=<sha> DEPLOY_BASE=<sha> TEAMS_CHANNEL_WEBHOOK=... python src/main.py
+
+actionlint .github/workflows/*.yml               # if installed
+```
+
+Automated tests only when requested. Validation is manual: a test PR in the repo, the channel and the DM in Teams, and the flow run history in Power Automate.
+
+## Definition of done
+
+- Each accept criterion of the BR was checked on a real PR or build, and so was the refused case.
+- `python -m py_compile src/*.py` passes and `actionlint` reports nothing on the changed workflows.
+- The BR status in the PRD was updated.
+- No commit without an explicit request.

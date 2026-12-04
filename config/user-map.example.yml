@@ -1,0 +1,34 @@
+# User map: who gets a DM and who gets @mentioned in the channel.
+# Copy this file to config/user-map.yml and fill it in. No secrets here:
+# webhook URLs and tokens live in GitHub secrets and Jenkins credentials.
+#
+# How a GitHub login becomes a Teams email (docs/adr/0006):
+#   1. SSO: when SSO_TOKEN is set, the org SAML identity wins.
+#   2. users: below, for logins the SSO does not know, or for everyone
+#      when SSO_TOKEN is not set.
+#   3. email_domain: <login>@<email_domain>, as the last resort.
+# A login none of them resolves gets no DM; the log names the login.
+#
+# Every email must be a native user of the Teams tenant. The Flow bot
+# cannot DM a guest.
+
+# GitHub login: Teams email. Login matching ignores case.
+users:
+  jane-dev: jane.doe@example.com
+  john-dev: john.smith@example.com
+
+# Use only when every GitHub login equals the email prefix
+# (login "jane.doe" for "jane.doe@example.com").
+# email_domain: example.com
+
+# @mentioned on the new PR card. Display name: Teams email.
+# The display name is the text shown in the mention. The PR author is
+# left out of the mentions.
+approvers:
+  Jane Doe: jane.doe@example.com
+  John Smith: john.smith@example.com
+
+# Groups @mentioned together with the approvers, such as a QA team.
+# Group name: email of the group or distribution list.
+reviewers:
+  QA: qa@example.com
