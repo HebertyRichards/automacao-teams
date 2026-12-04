@@ -9,21 +9,17 @@ class Settings(BaseSettings):
     github_repository: str = ""
     github_org: str = ""
 
-    # SSO/SAML (GitHub Enterprise): token com escopo admin:org/read:org.
-    # O GITHUB_TOKEN padrão do Actions NÃO consegue ler o samlIdentityProvider.
+    # Org SAML SSO lookup (BR-006, ADR-0006). Read access to org members only.
+    # The default Actions GITHUB_TOKEN cannot read the SAML identity provider.
     sso_token: str = ""
 
     teams_channel_webhook: str = ""
     teams_dm_webhook: str = ""
-    teams_list_webhook: str = ""       # lista única de PRs (update-in-place)
-    teams_deploy_webhook: str = ""     # deploy (Jenkins); cai no canal se vazio
-
-    # "vars token": message-id da lista guardado como variável do repositório.
-    teams_pr_message_id: str = ""
+    teams_deploy_webhook: str = ""     # deploy card; falls back to the channel
 
     user_map_path: str = ""
 
-    # Deploy (Jenkins). Base/head caem nas envs do Jenkins se não vierem aqui.
+    # Deploy mode (BR-010). Base and head fall back to the Jenkins variables.
     notify_mode: str = ""
     deploy_project: str = ""
     deploy_env: str = ""

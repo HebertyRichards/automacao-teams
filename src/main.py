@@ -1,23 +1,21 @@
 import json
 import os
 import sys
+import traceback
 
 import cards
 import deploy
-import github_pr
 import mapping
-import sso
+from mapping import EmailResolver
 from models import (
     IssueCommentEvent,
+    PullRequest,
     PullRequestEvent,
     ReviewCommentEvent,
     ReviewEvent,
 )
 from settings import Settings
-from teams import TeamsClient
-
-# Ações de PR que mexem no conjunto de PRs abertas -> atualizam a lista única.
-_LIST_ACTIONS = {"opened", "reopened", "ready_for_review", "closed"}
+from teams import Delivery, TeamsClient
 
 
 def _load_event() -> dict:
@@ -28,52 +26,55 @@ def _load_event() -> dict:
         return json.load(fh)
 
 
-def _emit_message_id(message_id: str) -> None:
-    """Expõe o message-id da lista pro workflow (persistir como vars token)."""
-    if not message_id:
-        return
-    out = os.environ.get("GITHUB_OUTPUT")
-    if out:
-        with open(out, "a", encoding="utf-8") as fh:
-            fh.write(f"message_id={message_id}\n")
-    print(f"message_id={message_id}")
+def _send_dm(teams: TeamsClient, resolver: EmailResolver, login: str,
+             card: dict, pr: PullRequest, kind: str) -> None:
+    """Resolve the login, post the DM and report a failed POST (BR-012).
 
-
-def refresh_pr_list(settings: Settings, teams: TeamsClient) -> None:
-    """Remonta a lista de PRs abertas e atualiza a mensagem única no Teams."""
-    if not teams.list_webhook:
+    The error card goes through a plain channel post. If that post fails too,
+    only the log remains: there is no error card about the error card.
+    """
+    if not teams.dm_webhook:
+        # Checked before resolving so the SSO is not queried for nothing.
+        print("TEAMS_DM_WEBHOOK is not set; DM skipped.")
         return
-    prs = github_pr.list_open_prs(settings.github_repository, settings.github_token)
-    card = cards.open_prs_list(settings.github_repository, prs)
-    new_id = teams.post_or_update_list(card, settings.teams_pr_message_id)
-    _emit_message_id(new_id)
+    email = resolver.email_for(login)
+    if not email:
+        return  # skip already logged by the resolver
+    if teams.post_dm(email, card) is not Delivery.FAILED:
+        return
+    print(f"DM to {login} failed ({kind}); posting an error card to the channel.")
+    if not teams.post_channel(cards.delivery_error(pr, login, kind)):
+        print("Error card not posted; the failure stays in this log only.")
 
 
 def handle_pull_request(event: PullRequestEvent, teams: TeamsClient,
-                        user_map: dict, mentions: list[dict],
-                        domain: str) -> None:
+                        resolver: EmailResolver,
+                        mentions: list[dict[str, str]]) -> None:
     pr = event.pull_request
 
     if event.action in ("opened", "reopened", "ready_for_review"):
         if pr.draft:
-            print("PR em draft — ignorando.")
+            print("Draft PR; ignored.")
             return
         teams.post_channel(cards.pr_opened(pr, mentions))
 
     elif event.action == "closed":
-        card = cards.pr_merged(pr) if pr.merged else cards.pr_closed(pr)
-        teams.post_dm(mapping.email_for(pr.user.login, user_map, domain), card)
+        if pr.merged:
+            card, kind = cards.pr_merged(pr), "PR merged"
+        else:
+            card, kind = cards.pr_closed(pr), "PR closed"
+        _send_dm(teams, resolver, pr.user.login, card, pr, kind)
 
     elif event.action == "review_requested" and event.requested_reviewer:
-        # cobre tanto pedir review quanto "re-request review" (avaliar de novo).
+        # Covers both the first request and a re-request (BR-002).
         requester = event.sender.login if event.sender else pr.user.login
-        reviewer_login = event.requested_reviewer.login
         card = cards.pr_review_requested(pr, requester)
-        teams.post_dm(mapping.email_for(reviewer_login, user_map, domain), card)
+        _send_dm(teams, resolver, event.requested_reviewer.login, card, pr,
+                 "review requested")
 
 
-def handle_review(event: ReviewEvent, teams: TeamsClient, user_map: dict,
-                  domain: str) -> None:
+def handle_review(event: ReviewEvent, teams: TeamsClient,
+                  resolver: EmailResolver) -> None:
     if event.action != "submitted":
         return
     pr = event.pull_request
@@ -81,113 +82,107 @@ def handle_review(event: ReviewEvent, teams: TeamsClient, user_map: dict,
     state = event.review.state.lower()
 
     if state == "approved":
-        card = cards.pr_approved(pr, reviewer)
+        card, kind = cards.pr_approved(pr, reviewer), "PR approved"
     elif state == "changes_requested":
-        card = cards.pr_changes_requested(pr, reviewer)
+        card, kind = cards.pr_changes_requested(pr, reviewer), "changes requested"
     else:
         return
-    teams.post_dm(mapping.email_for(pr.user.login, user_map, domain), card)
+    _send_dm(teams, resolver, pr.user.login, card, pr, kind)
 
 
-def handle_issue_comment(event: IssueCommentEvent, teams: TeamsClient,
-                         settings: Settings) -> None:
-    # issue_comment só serve pro comando "/github" (refresh da lista).
-    # Comentário na CONVERSA da PR NÃO gera DM — só comentário em código faz.
-    if event.action != "created" or not event.issue.pull_request:
-        return
-    if (event.comment.body or "").strip().lower() in ("/github", "github"):
-        refresh_pr_list(settings, teams)
+def handle_issue_comment(event: IssueCommentEvent) -> None:
+    # Conversation comments belong to BR-004, not implemented yet.
+    print("Conversation comments are handled by BR-004 (not implemented yet); "
+          "nothing to do.")
 
 
 def handle_review_comment(event: ReviewCommentEvent, teams: TeamsClient,
-                          user_map: dict, domain: str) -> None:
-    # DM só pra comentário em CÓDIGO (review comment).
+                          resolver: EmailResolver) -> None:
+    # Code comment: DM to the PR author.
     if event.action != "created":
         return
     pr = event.pull_request
     commenter = event.comment.user
     if commenter.login.lower() == pr.user.login.lower():
-        return  # autor comentando no próprio código
+        return  # author commenting on their own code
     if _is_bot(commenter):
-        return  # bots não geram DM
+        return  # a bot never triggers a DM
     card = cards.pr_commented(pr.number, pr.title, commenter.login,
                               event.comment.html_url, event.comment.body)
-    teams.post_dm(mapping.email_for(pr.user.login, user_map, domain), card)
+    _send_dm(teams, resolver, pr.user.login, card, pr, "code comment")
 
 
-def handle_deploy(settings: Settings, teams: TeamsClient) -> None:
-    """Card de deploy (Jenkins): projeto deployado com os commits do range."""
+def handle_deploy(settings: Settings, teams: TeamsClient) -> bool:
+    """Deploy card from Jenkins (BR-010). Returns False when the POST failed."""
     base = settings.deploy_base or os.environ.get("GIT_PREVIOUS_SUCCESSFUL_COMMIT", "")
     head = settings.deploy_head or os.environ.get("GIT_COMMIT", "")
     if not head:
-        raise RuntimeError("Deploy: defina DEPLOY_HEAD (ou rode no Jenkins com GIT_COMMIT).")
+        raise RuntimeError("Deploy: set DEPLOY_HEAD (or run in Jenkins with GIT_COMMIT).")
 
     if base:
         commits = deploy.commits_between(settings.github_repository, base, head,
                                          settings.github_token)
     else:
-        # 1º build: sem build bem-sucedido anterior -> sem baseline p/ o range.
-        print("Deploy: sem baseline (1º build) — mostrando só o último commit.")
+        # First build: no previous successful build, so no baseline.
+        print("Deploy: no baseline (first build); showing the last commit only.")
         commits = deploy.latest_commit(settings.github_repository, head,
                                        settings.github_token)
 
     card = cards.deploy_card(settings.github_repository, settings.deploy_project,
                              base or head, head, commits, settings.deploy_env)
-    teams.post_deploy(card)
-
-
-def _build_user_map(settings: Settings) -> dict[str, str]:
-    """Merge dos mapas login->email. SSO é a fonte PRINCIPAL; o user-map.yml é
-    o FALLBACK (só entra pros logins que o SSO não resolveu)."""
-    explicit = mapping.load_map(settings.user_map_path)
-    try:
-        sso_map = sso.resolve_emails(settings.github_org, settings.sso_token)
-    except Exception as exc:  # SSO é best-effort: não derruba as notificações
-        print(f"SSO indisponível ({exc}) — seguindo só com o mapa manual.")
-        sso_map = {}
-    # {**explicit, **sso_map}: SSO sobrescreve; o yml preenche o que faltar.
-    return {**explicit, **sso_map}
+    return teams.post_deploy(card)
 
 
 def _is_bot(user) -> bool:
     return user.type.lower() == "bot" or user.login.lower().endswith("[bot]")
 
 
-def main() -> None:
-    settings = Settings()
-    teams = TeamsClient(settings.teams_channel_webhook, settings.teams_dm_webhook,
-                        settings.teams_list_webhook, settings.teams_deploy_webhook)
-
-    mode = (settings.notify_mode or os.environ.get("NOTIFY_MODE", "")).lower()
-    if mode == "deploy" or "--deploy" in sys.argv:
-        handle_deploy(settings, teams)
-        return
-
-    user_map = _build_user_map(settings)
-    # @menções no canal: aprovadores (individuais) + reviewers (times, ex.: QA).
-    mentions = (mapping.load_approvers(settings.user_map_path)
-                + mapping.load_reviewers(settings.user_map_path))
-    domain = mapping.load_domain(settings.user_map_path)
+def _handle_pr_event(settings: Settings, teams: TeamsClient) -> None:
+    user_map = mapping.load(settings.user_map_path)
+    # No network call here: the SSO is fetched on the first DM (ADR-0006).
+    resolver = EmailResolver(settings.github_org, settings.sso_token, user_map)
+    mentions = mapping.approvers(user_map) + mapping.reviewers(user_map)
 
     event_name = os.environ.get("GITHUB_EVENT_NAME", "")
     raw = _load_event()
 
     if event_name == "pull_request":
-        event = PullRequestEvent.model_validate(raw)
-        handle_pull_request(event, teams, user_map, mentions, domain)
-        if event.action in _LIST_ACTIONS:
-            refresh_pr_list(settings, teams)
+        handle_pull_request(PullRequestEvent.model_validate(raw), teams,
+                            resolver, mentions)
     elif event_name == "pull_request_review":
-        handle_review(ReviewEvent.model_validate(raw), teams, user_map, domain)
+        handle_review(ReviewEvent.model_validate(raw), teams, resolver)
     elif event_name == "issue_comment":
-        handle_issue_comment(IssueCommentEvent.model_validate(raw), teams, settings)
+        handle_issue_comment(IssueCommentEvent.model_validate(raw))
     elif event_name == "pull_request_review_comment":
         handle_review_comment(ReviewCommentEvent.model_validate(raw), teams,
-                              user_map, domain)
-    elif event_name in ("schedule", "workflow_dispatch"):
-        refresh_pr_list(settings, teams)
+                              resolver)
     else:
-        print(f"Evento '{event_name}' não tratado — nada a fazer.")
+        print(f"Event '{event_name}' not handled; nothing to do.")
+
+
+def main() -> None:
+    settings = Settings()
+    teams = TeamsClient(settings.teams_channel_webhook, settings.teams_dm_webhook,
+                        settings.teams_deploy_webhook)
+
+    mode = (settings.notify_mode or os.environ.get("NOTIFY_MODE", "")).lower()
+    if mode == "deploy" or "--deploy" in sys.argv:
+        if not handle_deploy(settings, teams):
+            # Jenkins turns this into an unstable stage (BR-012).
+            sys.exit(1)
+        return
+
+    # BR-012: a PR event always ends with exit 0. Only the exception class and
+    # the failing line are logged; str(exc) may hold a URL or an email.
+    try:
+        _handle_pr_event(settings, teams)
+    except Exception as exc:
+        here = os.path.dirname(os.path.abspath(__file__))
+        frames = traceback.extract_tb(exc.__traceback__)
+        own = [f for f in frames if os.path.abspath(f.filename).startswith(here)]
+        frame = (own or frames)[-1]
+        print(f"Notification aborted: {type(exc).__name__} at "
+              f"{os.path.basename(frame.filename)}:{frame.lineno}.")
 
 
 if __name__ == "__main__":

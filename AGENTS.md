@@ -42,8 +42,7 @@ src/mapping.py               reads config/user-map.yml
 src/sso.py                   login to email via SAML SSO
 src/github_pr.py             open PRs (REST API)
 src/deploy.py                commits of the deploy range
-config/user-map.yml          user map of this installation (real data)
-config/user-map.example.yml  user map template, neutral
+config/user-map.example.yml  user map template, neutral; the template ships no config/user-map.yml
 config/repos.example.yml     registry template, neutral
 Jenkinsfile                  example deploy notification
 docs/PRD.md                  business rules

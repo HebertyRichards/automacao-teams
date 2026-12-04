@@ -30,7 +30,7 @@ The current design was made for a single repo and copied to each project. This h
 
 ## 4. Usage model
 
-The organization creates its own **central repo** from this template (ADR-0001). The central repo holds the code, `config/user-map.yml`, the repo registry and the scheduled workflows. Each project repo adds a short stub that calls the reusable workflow of the central repo. An organization with a single repo uses its own central repo as the caller.
+The organization creates its own **central repo** from this template (ADR-0001). The central repo holds the code, `config/user-map.yml`, the repo registry and the scheduled workflows. The template ships only `config/user-map.example.yml` and `config/repos.example.yml`; each installation creates the real files from them in its own central repo. Each project repo adds a short stub that calls the reusable workflow of the central repo. An organization with a single repo uses its own central repo as the caller.
 
 The Jenkins of each project calls the deploy mode of the same code (BR-010, BR-011).
 
@@ -96,11 +96,11 @@ The recipient of a DM is the person's Teams email, resolved in this order: org S
 - Accept: the login is not in the SSO, or the SSO is off; the email comes from `users`.
 - Accept: the login is in neither the SSO nor `users`, and `email_domain` is set; the email is `<login>@<email_domain>`.
 - Accept: the SSO is queried only when the route will send a DM.
-- Accept: `config/user-map.example.yml` documents every key. A new installation copies it to `config/user-map.yml` and fills it in.
+- Accept: `config/user-map.example.yml` documents every key. The template ships no `config/user-map.yml`; each installation creates it from the example.
 - Refuse: no source resolves the login; the DM is skipped and the log names the login.
 - Refuse: the SSO query fails; the script continues with `user-map.yml`.
 - Refuse: `config/user-map.yml` does not exist; the script logs it and continues with the SSO only, with no @mentions.
-- Today: **partial**. `src/main.py:139` queries the SSO on every event, before routing. The code gives priority to the SSO (`src/main.py:149`), but the comment in `config/user-map.yml` says the opposite. There is no example file.
+- Today: **done**. `EmailResolver` (`src/mapping.py:46`) resolves SSO, then `users`, then `email_domain` (`src/mapping.py:74`). The SSO is fetched on the first lookup only, once per run, and a failure falls back to the user map (`src/mapping.py:63`). The user map is read once per run and a missing file is logged (`src/mapping.py:15`). Every DM route goes through `_send_dm` (`src/main.py:29`). `config/user-map.example.yml` states the same order, and the template ships no `config/user-map.yml`.
 
 ### Scheduled routines (run once, in the central repo)
 
@@ -111,14 +111,14 @@ They read the repos in `config/repos.yml` (the registry) with a cross-repo read 
 A card in the channel lists the open, non-draft PRs of all repos in the registry, grouped by repo, with a link and days open.
 
 - Accept: with `workflow_dispatch`, a single card arrives with all repos in the registry.
-- Accept: configurable schedule; default Monday, Wednesday and Friday at 8am in the timezone from `config/repos.yml`.
+- Accept: configurable schedule. GitHub runs `schedule` in UTC and ignores any timezone, so the cron is written in UTC. Default `0 11 * * 1,3,5`: Monday, Wednesday and Friday at 11:00 UTC, which is 8am in `America/Sao_Paulo`. The `timezone` key does not move the cron.
 - Refuse: no open PR in any repo; nothing is posted.
 - Refuse: an unreachable repo is logged and the others continue. The job fails only if all repos fail.
-- Today: **todo**. Replaces the pinned list (`src/main.py:42`, `src/teams.py:45`) per ADR-0003.
+- Today: **todo**. The pinned list was removed (ADR-0003). `cards.open_prs_list` and `github_pr.list_open_prs` are kept for the digest.
 
 #### BR-008 Daily routine
 
-Once per business day, for each repo in the registry:
+Once per business day (default cron `0 18 * * 1-5`, 18:00 UTC, which is 3pm in `America/Sao_Paulo`), for each repo in the registry:
 
 - Backlog: with `backlog_threshold` or more open PRs (default 25), the channel gets a full-queue card.
 - Stale PR: a PR whose accumulated time out of draft passed `stale_days` (default 7) goes into a card in the channel. A `changes_requested` gives the author 1 more business day from the request; a later `ready_for_review` cancels that grace period.
@@ -134,7 +134,7 @@ Criteria:
 
 #### BR-009 Weekly metrics
 
-Every Monday, a card in the channel lists the PRs merged in the previous week in each repo, counting only merges into the base branch declared in the registry.
+Every Monday (default cron `30 11 * * 1`, 11:30 UTC, which is 8:30am in `America/Sao_Paulo`), a card in the channel lists the PRs merged in the previous week in each repo, counting only merges into the base branch declared in the registry.
 
 - Accept: the week runs from Monday 00:00 to Sunday 23:59 in the configured timezone.
 - Refuse: a PR whose source branch is long-lived (e.g. `develop` to `main`) does not count.
@@ -168,7 +168,7 @@ A failed build sends a failure card to the deploy channel with project, environm
 - Accept: a failure to post the deploy card makes the stage unstable, never the build red.
 - Accept: when a DM POST fails, the channel gets an error card. If the POST that failed was the channel's own, only the log remains.
 - Refuse: a scheduled routine in which all repos failed ends with an error (it does not block a PR, and a silent error would hide the problem).
-- Today: **todo**. `src/teams.py:26` raises an exception and the job turns red.
+- Today: **partial**. A failed POST is logged and never raises (`src/teams.py:32`). A PR event always exits 0 (`src/main.py:179`). A failed DM POST posts an error card to the channel, and a failed error card is only logged (`src/main.py:46`, `src/cards.py:192`). Deploy mode exits 1 when the card is not posted (`src/main.py:172`); the unstable stage waits for the Jenkinsfile `post` block (BR-010, BR-011).
 
 #### BR-013 Cost
 
@@ -187,7 +187,8 @@ A failed build sends a failure card to the deploy channel with project, environm
 
 - Accept: code, comments, docs and examples do not name a company, client or tenant. Examples use `example.com` and `org/repo`.
 - Accept: real data (emails, logins, webhooks) lives only in `config/user-map.yml`, `config/repos.yml` and in secrets. The `*.example.yml` files carry only neutral examples.
-- Today: **partial**. `config/user-map.yml` and the README use the author's test tenant.
+- Accept: the template ships no `config/user-map.yml` and no `config/repos.yml`, only their `*.example.yml`.
+- Today: **partial**. `config/user-map.yml` left the repo; the README still uses the author's test tenant.
 
 ## 6. Configuration
 
@@ -199,8 +200,8 @@ A failed build sends a failure card to the deploy channel with project, environm
 | `SSO_TOKEN` | secret | central repo | no | BR-002 (teams), BR-006 |
 | Cross-repo token | GitHub App or fine-grained PAT, `Pull requests: Read` | central repo | only with more than one repo | BR-007 to BR-009 |
 | `GITHUB_TOKEN` | credential | Jenkins | yes for deploy | BR-010 |
-| `config/user-map.yml` | file, copied from `config/user-map.example.yml` | central repo | yes | BR-001 to BR-006 |
-| `config/repos.yml` | file, copied from `config/repos.example.yml` | central repo | yes for routines | BR-007 to BR-009 |
+| `config/user-map.yml` | file, created from `config/user-map.example.yml` | central repo | yes | BR-001 to BR-006 |
+| `config/repos.yml` | file, created from `config/repos.example.yml` | central repo | yes for routines | BR-007 to BR-009 |
 
 Removed: `TEAMS_LIST_WEBHOOK`, `GH_VARS_TOKEN`, the `TEAMS_PR_MESSAGE_ID` variable and the `/github` command (ADR-0003).
 
@@ -208,7 +209,7 @@ Removed: `TEAMS_LIST_WEBHOOK`, `GH_VARS_TOKEN`, the `TEAMS_PR_MESSAGE_ID` variab
 
 | Key | Default | Used by |
 |---|---|---|
-| `timezone` | `America/Sao_Paulo` | BR-007, BR-008 (business days), BR-009 (week bounds) |
+| `timezone` | `America/Sao_Paulo` | BR-008 (business days, grace period), BR-009 (week bounds). It does not move the crons, which are in UTC in `.github/workflows/` |
 | `backlog_threshold` | `25` | BR-008 |
 | `stale_days` | `7` | BR-008 |
 

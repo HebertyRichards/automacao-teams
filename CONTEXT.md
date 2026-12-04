@@ -9,8 +9,8 @@ Project vocabulary. Code, docs and cards use these names. The full rules live in
 | Central repo | The repo the organization creates from this template. Holds the code, the config and the scheduled routines (ADR-0001). |
 | Project repo | An organization repo that receives the notifications. Has only the stub. |
 | Stub | A short workflow in the project repo. Declares the events and calls the reusable workflow of the central repo, pinned by SHA. |
-| Registry | `config/repos.yml`, copied from `config/repos.example.yml`. Lists the repos the scheduled routines walk, the base branch of each and the routine settings. |
-| User map | `config/user-map.yml`, copied from `config/user-map.example.yml`. GitHub login to Teams email (`users`), approvers, reviewer groups and `email_domain`. |
+| Registry | `config/repos.yml`, created by each installation from `config/repos.example.yml`. The template ships only the example. Lists the repos the scheduled routines walk, the base branch of each and the routine settings. |
+| User map | `config/user-map.yml`, created by each installation from `config/user-map.example.yml`. The template ships only the example. GitHub login to Teams email (`users`), approvers, reviewer groups and `email_domain`. |
 | Flow | A Power Automate flow with the trigger "When a Teams webhook request is received". Receives the POST and posts to Teams. There is the channel flow, the DM flow and, optionally, the deploy flow. |
 | Card | Adaptive Card posted by the flow. Built in `src/cards.py`. |
 | Code comment | A comment on a line of the PR diff (`pull_request_review_comment`). |

@@ -15,6 +15,6 @@ The SSO wins because it reflects the IdP. A forgotten entry in `users` would sen
 ## Consequences
 
 - Whoever needs to override the SSO for a specific login cannot do it through `users`. If that comes up, it becomes a new ADR with its own exception key.
-- The comment in `config/user-map.yml` must be fixed to say the same thing.
+- The template ships no `config/user-map.yml`, only the example, so no installation inherits a comment that contradicts this order.
 - `config/user-map.example.yml` states this order at the top, so whoever installs the template reads it before filling in `users`.
 - `SSO_TOKEN` only needs read access to org members. It exposes the login and email map of everyone, so it must never have code scope.

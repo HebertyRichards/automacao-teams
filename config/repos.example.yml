@@ -5,6 +5,7 @@
 # Every setting below is optional; the value shown is the default.
 
 # Time zone for business days (daily routine) and week bounds (metrics).
+# It does not move the crons: GitHub runs them in UTC (see the workflows).
 timezone: America/Sao_Paulo
 
 # The daily routine posts a full-queue card when a repo has this many
