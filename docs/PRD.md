@@ -48,7 +48,7 @@ When a PR is opened, reopened or leaves draft, the channel gets a card with an @
 - Accept: the PR author does not appear among the @mentioned.
 - Refuse: a PR opened as a draft does not start a job.
 - Refuse: a PR by a bot author (`type == Bot` or a login ending in `[bot]`) does not start a job.
-- Today: **partial**. `src/main.py:58` ignores draft inside the script (the job was already billed). There is no bot filter and no exclusion of the author from the mentions.
+- Today: **partial**. The author is left out of the mentions by email (`src/main.py:68`, called at `src/main.py:130`); the author's email is looked up only when the mention list is not empty. `src/main.py:127` ignores draft inside the script (the job was already billed). The draft and bot filters move to the job `if:` in phase 3 (BR-013).
 
 #### BR-002 Review requested
 
@@ -57,7 +57,7 @@ When someone requests a review (or requests it again), the reviewer gets a DM.
 - Accept: a review requested from a user; they get a DM with the PR and who requested it.
 - Accept: a review requested from a GitHub team; each member gets a DM, except the PR author. Needs `SSO_TOKEN` with member read access; without it, the case is logged and ignored.
 - Refuse: a bot reviewer (e.g. Copilot) gets nothing.
-- Today: **partial**. `src/main.py:67` handles only `requested_reviewer`; a team is ignored and a bot is not filtered.
+- Today: **partial**. `src/main.py:142` handles `requested_reviewer`. A team (`src/main.py:147`) lists its members with `SSO_TOKEN` (`src/github_pr.py:45`) and DMs each one except the author and bots (`src/main.py:84`); without `SSO_TOKEN` it is logged and ignored. The payload has no team members, so those two filters stay in the script. The bot reviewer filter waits for the job `if:` in phase 3 (BR-013).
 
 #### BR-003 Review submitted
 
@@ -66,7 +66,7 @@ An approved review or a changes-requested review sends a DM to the PR author.
 - Accept: `approved` arrives as "approved your PR"; `changes_requested` arrives as "requested changes".
 - Refuse: a `commented` or `dismissed` review does not start a job.
 - Refuse: a bot review does not start a job.
-- Today: **partial**. The rule is at `src/main.py:75`, but the state filter runs inside the script.
+- Today: **partial**. The rule is at `src/main.py:151`, but the state filter runs inside the script.
 
 #### BR-004 PR comment
 
@@ -77,7 +77,7 @@ A comment on the PR by someone else sends a DM to the PR author. It covers both 
 - Refuse: a comment by the author does not start a job.
 - Refuse: a bot comment does not start a job.
 - Refuse: an `issue_comment` on an issue that is not a PR does not start a job.
-- Today: **partial**. `src/main.py:102` sends the code comment DM and filters author and bot inside the script. `src/main.py:92` sends no DM for a conversation comment; it only handles the `/github` command.
+- Today: **partial**. `src/main.py:187` sends the code comment DM and `src/main.py:168` sends the conversation comment DM, with the same card. Both filter author and bot inside the script, and the conversation comment also skips an issue that is not a PR (`src/main.py:171`). These filters move to the job `if:` in phase 3 (BR-013).
 
 #### BR-005 PR closed
 
@@ -86,7 +86,7 @@ A closed PR sends a DM to the author: "merged" with the branch `source → targe
 - Accept: someone else merges; the author gets a merge DM with both branches.
 - Accept: the author closes or merges their own PR; the author still gets the DM. It confirms the action and records it in the chat.
 - Refuse: bot author; no job.
-- Today: **partial**. `src/main.py:62` already sends a DM on every close. The bot filter is missing.
+- Today: **partial**. `src/main.py:133` already sends a DM on every close. The bot filter is missing.
 
 #### BR-006 Email resolution
 
@@ -95,12 +95,12 @@ The recipient of a DM is the person's Teams email, resolved in this order: org S
 - Accept: with SSO on, the email comes from the SSO even if the login is also in `users`.
 - Accept: the login is not in the SSO, or the SSO is off; the email comes from `users`.
 - Accept: the login is in neither the SSO nor `users`, and `email_domain` is set; the email is `<login>@<email_domain>`.
-- Accept: the SSO is queried only when the route will send a DM.
+- Accept: the SSO is queried only when the route needs a person's email: a DM recipient, or the author of a new PR card to leave them out of the mentions (BR-001).
 - Accept: `config/user-map.example.yml` documents every key. The template ships no `config/user-map.yml`; each installation creates it from the example.
 - Refuse: no source resolves the login; the DM is skipped and the log names the login.
 - Refuse: the SSO query fails; the script continues with `user-map.yml`.
 - Refuse: `config/user-map.yml` does not exist; the script logs it and continues with the SSO only, with no @mentions.
-- Today: **done**. `EmailResolver` (`src/mapping.py:46`) resolves SSO, then `users`, then `email_domain` (`src/mapping.py:74`). The SSO is fetched on the first lookup only, once per run, and a failure falls back to the user map (`src/mapping.py:63`). The user map is read once per run and a missing file is logged (`src/mapping.py:15`). Every DM route goes through `_send_dm` (`src/main.py:29`). `config/user-map.example.yml` states the same order, and the template ships no `config/user-map.yml`.
+- Today: **done**. `EmailResolver` (`src/mapping.py:46`) resolves SSO, then `users`, then `email_domain` (`src/mapping.py:74`). The SSO is fetched on the first lookup only, once per run, and a failure falls back to the user map (`src/mapping.py:63`). The user map is read once per run and a missing file is logged (`src/mapping.py:15`). Every DM route goes through `_send_dm` (`src/main.py:44`). `config/user-map.example.yml` states the same order, and the template ships no `config/user-map.yml`.
 
 ### Scheduled routines (run once, in the central repo)
 
@@ -150,7 +150,7 @@ At the end of a successful build, the deploy channel gets a card with project, e
 - Accept: the range goes from `GIT_PREVIOUS_SUCCESSFUL_COMMIT` to `GIT_COMMIT`.
 - Accept: with `TEAMS_DEPLOY_WEBHOOK` set, the card goes to it; without it, it goes to the PR channel.
 - Refuse: first build, no baseline; the card shows only the last commit.
-- Today: **partial**. The card exists (`src/main.py:118`), but the `Jenkinsfile` calls the script in a stage, not in `post { success }`, and a POST failure breaks the build.
+- Today: **partial**. The card exists (`src/main.py:203`), but the `Jenkinsfile` calls the script in a stage, not in `post { success }`, and a POST failure breaks the build.
 
 #### BR-011 Failed deploy
 
@@ -168,7 +168,7 @@ A failed build sends a failure card to the deploy channel with project, environm
 - Accept: a failure to post the deploy card makes the stage unstable, never the build red.
 - Accept: when a DM POST fails, the channel gets an error card. If the POST that failed was the channel's own, only the log remains.
 - Refuse: a scheduled routine in which all repos failed ends with an error (it does not block a PR, and a silent error would hide the problem).
-- Today: **partial**. A failed POST is logged and never raises (`src/teams.py:32`). A PR event always exits 0 (`src/main.py:179`). A failed DM POST posts an error card to the channel, and a failed error card is only logged (`src/main.py:46`, `src/cards.py:192`). Deploy mode exits 1 when the card is not posted (`src/main.py:172`); the unstable stage waits for the Jenkinsfile `post` block (BR-010, BR-011).
+- Today: **partial**. A failed POST is logged and never raises (`src/teams.py:32`). A PR event always exits 0 (`src/main.py:267`). A failed DM POST posts an error card to the channel, and a failed error card is only logged (`src/main.py:62`, `src/cards.py:192`). Deploy mode exits 1 when the card is not posted (`src/main.py:262`); the unstable stage waits for the Jenkinsfile `post` block (BR-010, BR-011).
 
 #### BR-013 Cost
 

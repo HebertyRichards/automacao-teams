@@ -2,9 +2,11 @@ import json
 import os
 import sys
 import traceback
+from typing import NamedTuple
 
 import cards
 import deploy
+import github_pr
 import mapping
 from mapping import EmailResolver
 from models import (
@@ -26,8 +28,21 @@ def _load_event() -> dict:
         return json.load(fh)
 
 
+class PrRef(NamedTuple):
+    """The PR fields the error card needs (BR-012). A conversation comment
+    has no PullRequest object, only the issue fields."""
+    number: int
+    title: str
+    url: str
+    repo: str
+
+
+def _ref(pr: PullRequest) -> PrRef:
+    return PrRef(pr.number, pr.title, pr.html_url, pr.base.repo.full_name)
+
+
 def _send_dm(teams: TeamsClient, resolver: EmailResolver, login: str,
-             card: dict, pr: PullRequest, kind: str) -> None:
+             card: dict, ref: PrRef, kind: str) -> None:
     """Resolve the login, post the DM and report a failed POST (BR-012).
 
     The error card goes through a plain channel post. If that post fails too,
@@ -39,23 +54,80 @@ def _send_dm(teams: TeamsClient, resolver: EmailResolver, login: str,
         return
     email = resolver.email_for(login)
     if not email:
-        return  # skip already logged by the resolver
+        print(f"DM to {login or '(no login)'} skipped ({kind}).")
+        return
     if teams.post_dm(email, card) is not Delivery.FAILED:
         return
     print(f"DM to {login} failed ({kind}); posting an error card to the channel.")
-    if not teams.post_channel(cards.delivery_error(pr, login, kind)):
+    error = cards.delivery_error(ref.number, ref.title, ref.url, ref.repo,
+                                 login, kind)
+    if not teams.post_channel(error):
         print("Error card not posted; the failure stays in this log only.")
+
+
+def _without_author(mentions: list[dict[str, str]], author: str,
+                    resolver: EmailResolver) -> list[dict[str, str]]:
+    """BR-001: the PR author is not @mentioned on their own new PR card.
+
+    Matches by email, since the mentions carry no login. An empty list or an
+    author with no email keeps the list as is; only a non-empty list costs an
+    email lookup (ADR-0006).
+    """
+    if not mentions:
+        return mentions
+    email = resolver.email_for(author).lower()
+    if not email:
+        return mentions
+    return [m for m in mentions if m["email"].lower() != email]
+
+
+def _dm_team(event: PullRequestEvent, teams: TeamsClient,
+             resolver: EmailResolver, settings: Settings) -> None:
+    """BR-002: a review requested from a team DMs each member except the
+    author. Listing members needs SSO_TOKEN; the payload has no members, so
+    the author and bot filters cannot move to the job `if:`."""
+    pr = event.pull_request
+    slug = event.requested_team.slug
+    if not settings.sso_token:
+        print(f"Review requested from team {slug}; SSO_TOKEN not set, "
+              "team members not notified.")
+        return
+    if not settings.github_org:
+        print(f"Review requested from team {slug}; GITHUB_ORG not set, "
+              "team members not notified.")
+        return
+    if not teams.dm_webhook:
+        # Checked before listing members so no API call is made for nothing.
+        print("TEAMS_DM_WEBHOOK is not set; DM skipped.")
+        return
+    try:
+        members = github_pr.team_members(settings.github_org, slug,
+                                         settings.sso_token)
+    except Exception as exc:  # BR-012; str(exc) may hold the URL
+        print(f"Team {slug} members not listed ({type(exc).__name__}); "
+              "team members not notified.")
+        return
+    requester = event.sender.login if event.sender else pr.user.login
+    card = cards.pr_review_requested(pr, requester)
+    author = pr.user.login.lower()
+    for member in members:
+        if member.login.lower() == author or _is_bot(member):
+            continue
+        _send_dm(teams, resolver, member.login, card, _ref(pr),
+                 "review requested")
 
 
 def handle_pull_request(event: PullRequestEvent, teams: TeamsClient,
                         resolver: EmailResolver,
-                        mentions: list[dict[str, str]]) -> None:
+                        mentions: list[dict[str, str]],
+                        settings: Settings) -> None:
     pr = event.pull_request
 
     if event.action in ("opened", "reopened", "ready_for_review"):
         if pr.draft:
             print("Draft PR; ignored.")
             return
+        mentions = _without_author(mentions, pr.user.login, resolver)
         teams.post_channel(cards.pr_opened(pr, mentions))
 
     elif event.action == "closed":
@@ -63,14 +135,17 @@ def handle_pull_request(event: PullRequestEvent, teams: TeamsClient,
             card, kind = cards.pr_merged(pr), "PR merged"
         else:
             card, kind = cards.pr_closed(pr), "PR closed"
-        _send_dm(teams, resolver, pr.user.login, card, pr, kind)
+        _send_dm(teams, resolver, pr.user.login, card, _ref(pr), kind)
 
-    elif event.action == "review_requested" and event.requested_reviewer:
+    elif event.action == "review_requested":
         # Covers both the first request and a re-request (BR-002).
-        requester = event.sender.login if event.sender else pr.user.login
-        card = cards.pr_review_requested(pr, requester)
-        _send_dm(teams, resolver, event.requested_reviewer.login, card, pr,
-                 "review requested")
+        if event.requested_reviewer:
+            requester = event.sender.login if event.sender else pr.user.login
+            card = cards.pr_review_requested(pr, requester)
+            _send_dm(teams, resolver, event.requested_reviewer.login, card,
+                     _ref(pr), "review requested")
+        elif event.requested_team:
+            _dm_team(event, teams, resolver, settings)
 
 
 def handle_review(event: ReviewEvent, teams: TeamsClient,
@@ -87,13 +162,26 @@ def handle_review(event: ReviewEvent, teams: TeamsClient,
         card, kind = cards.pr_changes_requested(pr, reviewer), "changes requested"
     else:
         return
-    _send_dm(teams, resolver, pr.user.login, card, pr, kind)
+    _send_dm(teams, resolver, pr.user.login, card, _ref(pr), kind)
 
 
-def handle_issue_comment(event: IssueCommentEvent) -> None:
-    # Conversation comments belong to BR-004, not implemented yet.
-    print("Conversation comments are handled by BR-004 (not implemented yet); "
-          "nothing to do.")
+def handle_issue_comment(event: IssueCommentEvent, teams: TeamsClient,
+                         resolver: EmailResolver) -> None:
+    # Conversation comment: DM to the PR author (BR-004).
+    if event.action != "created" or not event.issue.pull_request:
+        return  # an issue that is not a PR
+    issue = event.issue
+    commenter = event.comment.user
+    if commenter.login.lower() == issue.user.login.lower():
+        return  # author commenting on their own PR
+    if _is_bot(commenter):
+        return  # a bot never triggers a DM
+    card = cards.pr_commented(issue.number, issue.title, commenter.login,
+                              event.comment.html_url, event.comment.body)
+    repo = event.repository.full_name if event.repository else ""
+    ref = PrRef(issue.number, issue.title, issue.html_url, repo)
+    _send_dm(teams, resolver, issue.user.login, card, ref,
+             "conversation comment")
 
 
 def handle_review_comment(event: ReviewCommentEvent, teams: TeamsClient,
@@ -109,7 +197,7 @@ def handle_review_comment(event: ReviewCommentEvent, teams: TeamsClient,
         return  # a bot never triggers a DM
     card = cards.pr_commented(pr.number, pr.title, commenter.login,
                               event.comment.html_url, event.comment.body)
-    _send_dm(teams, resolver, pr.user.login, card, pr, "code comment")
+    _send_dm(teams, resolver, pr.user.login, card, _ref(pr), "code comment")
 
 
 def handle_deploy(settings: Settings, teams: TeamsClient) -> bool:
@@ -139,7 +227,8 @@ def _is_bot(user) -> bool:
 
 def _handle_pr_event(settings: Settings, teams: TeamsClient) -> None:
     user_map = mapping.load(settings.user_map_path)
-    # No network call here: the SSO is fetched on the first DM (ADR-0006).
+    # No network call here: the SSO is fetched on the first email lookup
+    # (ADR-0006).
     resolver = EmailResolver(settings.github_org, settings.sso_token, user_map)
     mentions = mapping.approvers(user_map) + mapping.reviewers(user_map)
 
@@ -148,11 +237,12 @@ def _handle_pr_event(settings: Settings, teams: TeamsClient) -> None:
 
     if event_name == "pull_request":
         handle_pull_request(PullRequestEvent.model_validate(raw), teams,
-                            resolver, mentions)
+                            resolver, mentions, settings)
     elif event_name == "pull_request_review":
         handle_review(ReviewEvent.model_validate(raw), teams, resolver)
     elif event_name == "issue_comment":
-        handle_issue_comment(IssueCommentEvent.model_validate(raw))
+        handle_issue_comment(IssueCommentEvent.model_validate(raw), teams,
+                             resolver)
     elif event_name == "pull_request_review_comment":
         handle_review_comment(ReviewCommentEvent.model_validate(raw), teams,
                               resolver)

@@ -47,7 +47,7 @@ class EmailResolver:
     """GitHub login to Teams email: SSO, then `users`, then `email_domain`.
 
     The SSO map is fetched on the first lookup and kept for the process, so a
-    route that sends no DM never queries the SSO (ADR-0006). Logs name the
+    route that needs no email never queries the SSO (ADR-0006). Logs name the
     login and the source, never the email.
     """
 
@@ -74,7 +74,7 @@ class EmailResolver:
     def email_for(self, login: str) -> str:
         key = (login or "").lower()
         if not key:
-            print("No GitHub login; DM skipped.")
+            print("No GitHub login.")
             return ""
         email = self._sso_map().get(key)
         source = "SSO"
@@ -83,7 +83,7 @@ class EmailResolver:
         if not email and self._domain:
             email, source = f"{key}@{self._domain}", "email_domain"
         if not email:
-            print(f"No email for {login}; DM skipped.")
+            print(f"No email for {login}.")
             return ""
         print(f"Email for {login} resolved from {source}.")
         return email

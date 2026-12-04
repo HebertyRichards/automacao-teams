@@ -8,7 +8,7 @@ A DM needs the person's Teams email, and GitHub only gives the login. There are 
 
 ## Decision
 
-Order: SSO, then `users`, then `email_domain`. A login the SSO does not know, or every login when `SSO_TOKEN` is not set, falls back to `users`. The SSO is queried only when the route will send a DM, once per run. An SSO failure is logged and the script continues with the manual map.
+Order: SSO, then `users`, then `email_domain`. A login the SSO does not know, or every login when `SSO_TOKEN` is not set, falls back to `users`. The SSO is queried only when the route needs a person's email (a DM, or the author on the new PR card), once per run. An SSO failure is logged and the script continues with the manual map.
 
 The SSO wins because it reflects the IdP. A forgotten entry in `users` would send the DM to the old address of someone who changed email.
 

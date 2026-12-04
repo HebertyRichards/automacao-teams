@@ -189,16 +189,16 @@ def pr_commented(number: int, title: str, commenter: str,
 
 # --- Errors ------------------------------------------------------------------
 
-def delivery_error(pr: PullRequest, recipient_login: str, kind: str) -> dict:
+def delivery_error(number: int, title: str, url: str, repo: str,
+                   recipient_login: str, kind: str) -> dict:
     """Channel card for a DM whose POST failed (BR-012). Names the GitHub
-    login of the recipient, never the email."""
-    facts = [
-        ("PR", f"#{pr.number} — {_md(pr.title)}"),
-        ("Repository", pr.base.repo.full_name),
-        ("Recipient", recipient_login),
-        ("Message", kind),
-    ]
-    return _card("⚠️ Teams notification failed", facts, pr.html_url,
+    login of the recipient, never the email. Takes plain fields so a
+    conversation comment, which has no PullRequest, can use it too."""
+    facts = [("PR", f"#{number} — {_md(title)}")]
+    if repo:
+        facts.append(("Repository", repo))
+    facts += [("Recipient", recipient_login), ("Message", kind)]
+    return _card("⚠️ Teams notification failed", facts, url or None,
                  subtitle="A DM could not be delivered. See the job log.")
 
 

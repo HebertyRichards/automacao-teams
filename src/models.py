@@ -3,7 +3,7 @@ from pydantic import BaseModel
 
 class GitHubUser(BaseModel):
     login: str
-    type: str = ""   # "User" ou "Bot" — usado pra não notificar sobre bots
+    type: str = ""   # "User" or "Bot"; a bot never triggers a notification
 
 
 class Repo(BaseModel):
@@ -30,6 +30,11 @@ class PullRequest(BaseModel):
     base: Base
 
 
+class GitHubTeam(BaseModel):
+    slug: str
+    name: str = ""
+
+
 class Review(BaseModel):
     state: str = ""
     user: GitHubUser
@@ -38,8 +43,10 @@ class Review(BaseModel):
 class PullRequestEvent(BaseModel):
     action: str
     pull_request: PullRequest
-    requested_reviewer: GitHubUser | None = None  # presente em review_requested
-    sender: GitHubUser | None = None              # quem disparou o evento
+    # On review_requested, GitHub sends either a user or a team (BR-002).
+    requested_reviewer: GitHubUser | None = None
+    requested_team: GitHubTeam | None = None
+    sender: GitHubUser | None = None  # the actor
 
 
 class ReviewEvent(BaseModel):
@@ -66,6 +73,7 @@ class IssueCommentEvent(BaseModel):
     action: str
     issue: IssueRef
     comment: Comment
+    repository: Repo | None = None  # names the repo on the error card (BR-012)
 
 
 class ReviewCommentEvent(BaseModel):
@@ -79,8 +87,8 @@ class CommitDetail(BaseModel):
 
 
 class DeployCommit(BaseModel):
-    """Item de commit retornado pela API `compare` do GitHub."""
+    """Commit item returned by the GitHub `compare` API."""
     sha: str
     html_url: str = ""
     commit: CommitDetail = CommitDetail()
-    author: GitHubUser | None = None  # pode ser null (autor sem conta no GitHub)
+    author: GitHubUser | None = None  # null when the author has no GitHub account
