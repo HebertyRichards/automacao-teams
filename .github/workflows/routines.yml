@@ -1,0 +1,92 @@
+name: Teams routines
+
+# Scheduled routines (BR-007 to BR-009, ADR-0009). This workflow runs only in
+# the central repo and is never called by the project repos (ADR-0002), so
+# each routine runs once per organization.
+#
+# The crons are UTC: GitHub ignores time zones in `schedule`, and the
+# registry `timezone` does not move them. Changing a cron here also means
+# changing its string in the "Pick the routine" step.
+#
+# Secrets of this repo (ADR-0008):
+#   TEAMS_CHANNEL_WEBHOOK  required
+#   TEAMS_DM_WEBHOOK       optional, conflict DMs are skipped without it
+#   SSO_TOKEN              optional, email lookup for the conflict DMs (BR-006)
+#   REPOS_READ_TOKEN       optional, reads the repos of the registry; without
+#                          it, github.token reads only this repo
+
+on:
+  schedule:
+    - cron: '0 11 * * 1,3,5'   # BR-007 digest, 8am America/Sao_Paulo
+    - cron: '0 18 * * 1-5'     # BR-008 daily routine, 3pm America/Sao_Paulo
+    - cron: '30 11 * * 1'      # BR-009 weekly metrics, 8:30am America/Sao_Paulo
+  workflow_dispatch:
+    inputs:
+      routine:
+        description: Routine to run
+        type: choice
+        options: [digest, daily, metrics]
+        required: true
+
+jobs:
+  routine:
+    name: Run routine
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    # ADR-0004, ADR-0009: one fixed group per routine; a run never cancels
+    # another.
+    concurrency:
+      group: routines-${{ inputs.routine || github.event.schedule }}
+      cancel-in-progress: false
+    steps:
+      - name: Pick the routine
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ROUTINE: ${{ inputs.routine }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            mode="$INPUT_ROUTINE"
+          else
+            case "$SCHEDULE" in
+              '0 11 * * 1,3,5') mode=digest ;;
+              '0 18 * * 1-5') mode=daily ;;
+              '30 11 * * 1') mode=metrics ;;
+              *) mode="" ;;
+            esac
+          fi
+          case "$mode" in
+            digest|daily|metrics) ;;
+            *) echo "No routine for this trigger."; exit 1 ;;
+          esac
+          echo "Routine: $mode"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install --disable-pip-version-check -q -r requirements.txt
+
+      - name: Run
+        env:
+          NOTIFY_MODE: ${{ steps.mode.outputs.mode }}
+          # Pull requests: Read and Issues: Read on every repo in the registry.
+          GITHUB_TOKEN: ${{ secrets.REPOS_READ_TOKEN || github.token }}
+          GITHUB_ORG: ${{ github.repository_owner }}
+          SSO_TOKEN: ${{ secrets.SSO_TOKEN }}
+          TEAMS_CHANNEL_WEBHOOK: ${{ secrets.TEAMS_CHANNEL_WEBHOOK }}
+          TEAMS_DM_WEBHOOK: ${{ secrets.TEAMS_DM_WEBHOOK }}
+          USER_MAP_PATH: config/user-map.yml
+          REPOS_PATH: config/repos.yml
+        run: python src/main.py

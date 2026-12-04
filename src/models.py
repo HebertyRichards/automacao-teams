@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel
 
 
@@ -28,6 +30,11 @@ class PullRequest(BaseModel):
     user: GitHubUser
     head: Head
     base: Base
+    # Used by the scheduled routines: days open (BR-007), waiting time
+    # (BR-008) and the merged week (BR-009).
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    merged_at: datetime | None = None
 
 
 class GitHubTeam(BaseModel):
@@ -92,3 +99,15 @@ class DeployCommit(BaseModel):
     html_url: str = ""
     commit: CommitDetail = CommitDetail()
     author: GitHubUser | None = None  # null when the author has no GitHub account
+
+
+class TimelineEvent(BaseModel):
+    """Item of the issue timeline API, reduced to what BR-008 reads.
+
+    `convert_to_draft` and `ready_for_review` carry `created_at`; a `reviewed`
+    event carries `state` and `submitted_at`.
+    """
+    event: str = ""
+    created_at: datetime | None = None
+    submitted_at: datetime | None = None
+    state: str = ""

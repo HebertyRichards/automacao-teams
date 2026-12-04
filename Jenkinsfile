@@ -1,18 +1,23 @@
-// Notifica o Teams no DEPLOY (build de uma branch). Suporta MÚLTIPLOS AMBIENTES.
+// Example deploy notification for a Jenkins pipeline (BR-010, BR-011, BR-012,
+// ADR-0007). Paste the `post` block and the `notifyTeams` helper into the real
+// pipeline; the stages below are placeholders.
 //
-// O disparo é no BUILD, não a cada commit: você pode ter 10 commits na main, mas a
-// notificação só sai quando este pipeline builda/deploya. O script calcula o range
-// no git com as variáveis que o Jenkins já expõe:
-//   GIT_PREVIOUS_SUCCESSFUL_COMMIT .. GIT_COMMIT
+// - success: posts the deploy card with the commits of the build (BR-010).
+// - failure: posts the failure card with the build link (BR-011).
+// - aborted: no card (BR-011).
+// - A Teams failure never changes the build result: only the post stage turns
+//   unstable (BR-012).
 //
-// Por padrão o deploy cai no MESMO grupo/canal das PRs (reaproveita o webhook do
-// canal). Se quiser o deploy em um GRUPO SEPARADO, descomente TEAMS_DEPLOY_WEBHOOK
-// abaixo e crie a credencial por ambiente.
+// Jenkins credentials:
+//   github-token (Secret text)            reads the project repo (compare API)
+//                                         and, when the central repo is
+//                                         private, downloads it
+//   teams-channel-webhook (Secret text)   Power Automate flow of the channel
+//   teams-deploy-webhook-<env> (optional) a separate deploy channel
 //
-// Credenciais "Secret text" no Jenkins:
-//   - teams-channel-webhook : URL do fluxo do canal (grupo das PRs) — padrão
-//   - github-token          : leitura do repo (API compare)
-//   - teams-deploy-webhook-<ambiente> : só se usar grupo separado (opcional)
+// TEAMS_CENTRAL_REF must be pinned to a commit SHA of the central repo, like
+// the stub in Actions. GIT_COMMIT, GIT_PREVIOUS_SUCCESSFUL_COMMIT and
+// BUILD_URL are exported by Jenkins.
 
 pipeline {
   agent any
@@ -20,41 +25,61 @@ pipeline {
   parameters {
     choice(
       name: 'DEPLOY_ENV',
-      choices: ['dev', 'homologacao', 'producao'],
-      description: 'Ambiente alvo do deploy'
+      choices: ['dev', 'staging', 'production'],
+      description: 'Target environment'
     )
   }
 
   environment {
     GITHUB_TOKEN          = credentials('github-token')
-    GITHUB_REPOSITORY     = 'HebertyRichards/automacao-teams'  // owner/repo
-    NOTIFY_MODE           = 'deploy'
-    DEPLOY_PROJECT        = 'automacao-teams'
+    GITHUB_REPOSITORY     = 'org/repo'
+    DEPLOY_PROJECT        = 'my-app'
     DEPLOY_ENV            = "${params.DEPLOY_ENV}"
 
-    // Padrão: deploy no MESMO grupo/canal das PRs (reaproveita este webhook).
+    // Default: the deploy card goes to the same channel as the PR cards.
     TEAMS_CHANNEL_WEBHOOK = credentials('teams-channel-webhook')
 
-    // GRUPO SEPARADO por ambiente? Descomente — se setado, tem prioridade sobre
-    // o canal acima (resolve teams-deploy-webhook-dev/homologacao/producao).
+    // Separate deploy channel per environment? Uncomment: when set, it takes
+    // priority over the channel above.
     // TEAMS_DEPLOY_WEBHOOK = credentials("teams-deploy-webhook-${params.DEPLOY_ENV}")
+
+    TEAMS_CENTRAL_REPO    = 'org/teams-central'
+    TEAMS_CENTRAL_REF     = '0000000000000000000000000000000000000000' // central repo commit
   }
 
   stages {
     stage('Deploy') {
       steps {
-        echo "Deploy no ambiente: ${params.DEPLOY_ENV}"
-        // ... seu deploy real aqui ...
+        echo "Deploying to ${params.DEPLOY_ENV}"
+        // ... your real deploy here ...
       }
     }
+  }
 
-    stage('Notificar Teams') {
-      steps {
-        sh '''
-          pip install -r requirements.txt
-          python src/main.py
-        '''
-      }
+  post {
+    success { notifyTeams('success') }
+    failure { notifyTeams('failure') }
+    // aborted: no card (BR-011)
+  }
+}
+
+def notifyTeams(String status) {
+  // BR-012: a Teams failure never changes the build result; only the post
+  // stage turns unstable.
+  catchError(buildResult: currentBuild.currentResult, stageResult: 'UNSTABLE') {
+    withEnv(["NOTIFY_MODE=deploy", "DEPLOY_STATUS=${status}"]) {
+      // Single quotes: Groovy does not interpolate the secrets; the shell
+      // reads them from the environment and Jenkins masks them in the log.
+      sh '''
+        set -eu
+        rm -rf .teams-notify && mkdir .teams-notify
+        curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
+          "https://api.github.com/repos/$TEAMS_CENTRAL_REPO/tarball/$TEAMS_CENTRAL_REF" \
+          | tar -xz --strip-components=1 -C .teams-notify
+        python3 -m venv .teams-notify/.venv
+        .teams-notify/.venv/bin/pip install -q --disable-pip-version-check -r .teams-notify/requirements.txt
+        .teams-notify/.venv/bin/python .teams-notify/src/main.py
+      '''
     }
   }
 }

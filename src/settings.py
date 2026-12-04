@@ -19,9 +19,15 @@ class Settings(BaseSettings):
 
     user_map_path: str = ""
 
-    # Deploy mode (BR-010). Base and head fall back to the Jenkins variables.
+    # Registry of the scheduled routines (BR-007 to BR-009).
+    repos_path: str = "config/repos.yml"
+
+    # Deploy mode (BR-010, BR-011). Base and head fall back to the Jenkins
+    # variables. The Jenkinsfile sets deploy_status; Jenkins exports build_url.
     notify_mode: str = ""
     deploy_project: str = ""
     deploy_env: str = ""
     deploy_base: str = ""
     deploy_head: str = ""
+    deploy_status: str = ""            # success (default), failure or aborted
+    build_url: str = ""

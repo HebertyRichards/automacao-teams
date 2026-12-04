@@ -32,7 +32,7 @@ The current design was made for a single repo and copied to each project. This h
 
 The organization creates its own **central repo** from this template (ADR-0001). The central repo holds the code, `config/user-map.yml`, the repo registry and the scheduled workflows. The template ships only `config/user-map.example.yml` and `config/repos.example.yml`; each installation creates the real files from them in its own central repo. Each project repo adds a short stub that calls the reusable workflow of the central repo. An organization with a single repo uses its own central repo as the caller.
 
-The Jenkins of each project calls the deploy mode of the same code (BR-010, BR-011).
+The Jenkins of each project calls the deploy mode of the same code (BR-010, BR-011). Its pipeline downloads the central repo at a pinned commit SHA (`TEAMS_CENTRAL_REF`), like the Actions stub.
 
 ## 5. Business rules
 
@@ -48,7 +48,7 @@ When a PR is opened, reopened or leaves draft, the channel gets a card with an @
 - Accept: the PR author does not appear among the @mentioned.
 - Refuse: a PR opened as a draft does not start a job.
 - Refuse: a PR by a bot author (`type == Bot` or a login ending in `[bot]`) does not start a job.
-- Today: **done**. The author is left out of the mentions by email (`src/main.py:68`, called at `src/main.py:130`); the author's email is looked up only when the mention list is not empty. Draft and bot author are filtered in the job `if:` (`.github/workflows/pr-notify.yml:35`).
+- Today: **done**. The author is left out of the mentions by email (`src/main.py:33`, called at `src/main.py:95`); the author's email is looked up only when the mention list is not empty. Draft and bot author are filtered in the job `if:` (`.github/workflows/pr-notify.yml:35`).
 
 #### BR-002 Review requested
 
@@ -57,7 +57,7 @@ When someone requests a review (or requests it again), the reviewer gets a DM.
 - Accept: a review requested from a user; they get a DM with the PR and who requested it.
 - Accept: a review requested from a GitHub team; each member gets a DM, except the PR author. Needs `SSO_TOKEN` with member read access; without it, the case is logged and ignored.
 - Refuse: a bot reviewer (e.g. Copilot) gets nothing.
-- Today: **done**. `src/main.py:142` handles `requested_reviewer`. A team (`src/main.py:147`) lists its members with `SSO_TOKEN` (`src/github_pr.py:45`) and DMs each one except the author and bots (`src/main.py:84`); without `SSO_TOKEN` it is logged and ignored. The payload has no team members, so those two filters stay in the script. A bot reviewer and a bot author are filtered in the job `if:` (`.github/workflows/pr-notify.yml:41`).
+- Today: **done**. `src/main.py:107` handles `requested_reviewer`. A team (`src/main.py:112`) lists its members with `SSO_TOKEN` (`src/github_pr.py:105`) and DMs each one except the author and bots (`src/main.py:49`); without `SSO_TOKEN` it is logged and ignored. The payload has no team members, so those two filters stay in the script. A bot reviewer and a bot author are filtered in the job `if:` (`.github/workflows/pr-notify.yml:41`).
 
 #### BR-003 Review submitted
 
@@ -66,7 +66,7 @@ An approved review or a changes-requested review sends a DM to the PR author.
 - Accept: `approved` arrives as "approved your PR"; `changes_requested` arrives as "requested changes".
 - Refuse: a `commented` or `dismissed` review does not start a job.
 - Refuse: a bot review does not start a job.
-- Today: **done**. The rule is at `src/main.py:151`. The state and bot filters are in the job `if:` (`.github/workflows/pr-notify.yml:45`); the script keeps the state check as a safeguard.
+- Today: **done**. The rule is at `src/main.py:116`. The state and bot filters are in the job `if:` (`.github/workflows/pr-notify.yml:45`); the script keeps the state check as a safeguard.
 
 #### BR-004 PR comment
 
@@ -77,7 +77,7 @@ A comment on the PR by someone else sends a DM to the PR author. It covers both 
 - Refuse: a comment by the author does not start a job.
 - Refuse: a bot comment does not start a job.
 - Refuse: an `issue_comment` on an issue that is not a PR does not start a job.
-- Today: **done**. `src/main.py:187` sends the code comment DM and `src/main.py:168` sends the conversation comment DM, with the same card. Both filter author and bot inside the script, and the conversation comment also skips an issue that is not a PR (`src/main.py:171`). The job `if:` applies the same filters, plus a bot PR author (`.github/workflows/pr-notify.yml:52`, `.github/workflows/pr-notify.yml:59`).
+- Today: **done**. `src/main.py:152` sends the code comment DM and `src/main.py:133` sends the conversation comment DM, with the same card. Both filter author and bot inside the script, and the conversation comment also skips an issue that is not a PR (`src/main.py:136`). The job `if:` applies the same filters, plus a bot PR author (`.github/workflows/pr-notify.yml:52`, `.github/workflows/pr-notify.yml:59`).
 
 #### BR-005 PR closed
 
@@ -86,7 +86,7 @@ A closed PR sends a DM to the author: "merged" with the branch `source → targe
 - Accept: someone else merges; the author gets a merge DM with both branches.
 - Accept: the author closes or merges their own PR; the author still gets the DM. It confirms the action and records it in the chat.
 - Refuse: bot author; no job.
-- Today: **done**. `src/main.py:133` sends a DM on every close, the author's own included. A bot author is filtered in the job `if:` (`.github/workflows/pr-notify.yml:35`).
+- Today: **done**. `src/main.py:98` sends a DM on every close, the author's own included. A bot author is filtered in the job `if:` (`.github/workflows/pr-notify.yml:35`).
 
 #### BR-006 Email resolution
 
@@ -100,11 +100,11 @@ The recipient of a DM is the person's Teams email, resolved in this order: org S
 - Refuse: no source resolves the login; the DM is skipped and the log names the login.
 - Refuse: the SSO query fails; the script continues with `user-map.yml`.
 - Refuse: `config/user-map.yml` does not exist; the script logs it and continues with the SSO only, with no @mentions.
-- Today: **done**. `EmailResolver` (`src/mapping.py:46`) resolves SSO, then `users`, then `email_domain` (`src/mapping.py:74`). The SSO is fetched on the first lookup only, once per run, and a failure falls back to the user map (`src/mapping.py:63`). The user map is read once per run and a missing file is logged (`src/mapping.py:15`). Every DM route goes through `_send_dm` (`src/main.py:44`). `config/user-map.example.yml` states the same order, and the template ships no `config/user-map.yml`.
+- Today: **done**. `EmailResolver` (`src/mapping.py:46`) resolves SSO, then `users`, then `email_domain` (`src/mapping.py:74`). The SSO is fetched on the first lookup only, once per run, and a failure falls back to the user map (`src/mapping.py:63`). The user map is read once per run and a missing file is logged (`src/mapping.py:15`). Every DM route goes through `send_dm` (`src/notify.py:32`). `config/user-map.example.yml` states the same order, and the template ships no `config/user-map.yml`.
 
 ### Scheduled routines (run once, in the central repo)
 
-They read the repos in `config/repos.yml` (the registry) with a cross-repo read token. In a single-repo org, `github.token` is enough.
+They read the repos in `config/repos.yml` (the registry) with `REPOS_READ_TOKEN`. In a single-repo org, `github.token` is enough. They run from `.github/workflows/routines.yml` (ADR-0009).
 
 #### BR-007 Open PR digest
 
@@ -114,7 +114,7 @@ A card in the channel lists the open, non-draft PRs of all repos in the registry
 - Accept: configurable schedule. GitHub runs `schedule` in UTC and ignores any timezone, so the cron is written in UTC. Default `0 11 * * 1,3,5`: Monday, Wednesday and Friday at 11:00 UTC, which is 8am in `America/Sao_Paulo`. The `timezone` key does not move the cron.
 - Refuse: no open PR in any repo; nothing is posted.
 - Refuse: an unreachable repo is logged and the others continue. The job fails only if all repos fail.
-- Today: **todo**. The pinned list was removed (ADR-0003). `cards.open_prs_list` and `github_pr.list_open_prs` are kept for the digest.
+- Today: **done**. `run_digest` (`src/routines.py:72`) reads each repo of the registry with `github_pr.list_open_prs` (`src/github_pr.py:43`, drafts left out) and posts one card, `cards.digest` (`src/cards.py:127`), grouped by repo with days open; a repo with no open PR stays off the card (`src/routines.py:86`) and no open PR at all posts nothing (`src/routines.py:93`). A failed repo is logged and skipped (`src/routines.py:40`). The crons and `workflow_dispatch` are in `.github/workflows/routines.yml:19` (ADR-0009). A missing registry falls back to the current repo (`src/registry.py:83`).
 
 #### BR-008 Daily routine
 
@@ -130,7 +130,7 @@ Criteria:
 - Accept: the card keeps coming every day while the PR is above the limit. Nothing is stored between runs.
 - Refuse: below the backlog threshold, no card.
 - Refuse: a bot author gets no conflict DM.
-- Today: **todo**.
+- Today: **done**. `run_daily` (`src/routines.py:194`). Backlog: one card for every repo at or above the threshold (`src/routines.py:212`, `src/cards.py:140`). Stale: `waiting_time` (`src/routines.py:100`) replays `convert_to_draft` and `ready_for_review` from the issue timeline (`src/github_pr.py:56`); `in_grace` (`src/routines.py:134`) gives one business day, Saturday and Sunday skipped in the registry timezone, from the latest `changes_requested`, unless a later `ready_for_review`; one card for all repos (`src/cards.py:151`). Conflict: `mergeable` false (`src/routines.py:187`, `src/github_pr.py:65`) DMs a human author with `cards.pr_conflict` (`src/cards.py:243`); `mergeable` null is skipped until the next run, and without `TEAMS_DM_WEBHOOK` the check makes no API call (`src/routines.py:203`). Holidays are not known.
 
 #### BR-009 Weekly metrics
 
@@ -139,7 +139,7 @@ Every Monday (default cron `30 11 * * 1`, 11:30 UTC, which is 8:30am in `America
 - Accept: the week runs from Monday 00:00 to Sunday 23:59 in the configured timezone.
 - Refuse: a PR whose source branch is long-lived (e.g. `develop` to `main`) does not count.
 - Refuse: a repo with no `base` in the registry is skipped with a log, without guessing `main`.
-- Today: **todo**. Lower priority than BR-007 and BR-008.
+- Today: **done**. `run_metrics` (`src/routines.py:250`) skips a repo without `base` with a log (`src/routines.py:252`), takes the previous complete Monday to Monday week in the registry timezone (`src/routines.py:240`), lists closed PRs into the base until the list is older than the week (`src/github_pr.py:75`) and leaves out a head branch that is long-lived (`src/routines.py:267`, `src/registry.py:29`). The card shows every repo with a base, zeros included (`src/cards.py:163`).
 
 ### Deploy (Jenkins)
 
@@ -150,7 +150,7 @@ At the end of a successful build, the deploy channel gets a card with project, e
 - Accept: the range goes from `GIT_PREVIOUS_SUCCESSFUL_COMMIT` to `GIT_COMMIT`.
 - Accept: with `TEAMS_DEPLOY_WEBHOOK` set, the card goes to it; without it, it goes to the PR channel.
 - Refuse: first build, no baseline; the card shows only the last commit.
-- Today: **partial**. The card exists (`src/main.py:203`), but the `Jenkinsfile` calls the script in a stage, not in `post { success }`, and a POST failure breaks the build.
+- Today: **done**. `handle_deploy` (`src/main.py:168`) builds the range from `GIT_PREVIOUS_SUCCESSFUL_COMMIT` to `GIT_COMMIT`, shows only the last commit on the first build (`src/main.py:199`) and posts through `post_deploy`, which prefers `TEAMS_DEPLOY_WEBHOOK` (`src/teams.py:60`). The `Jenkinsfile` calls it from `post { success }` (`Jenkinsfile:60`).
 
 #### BR-011 Failed deploy
 
@@ -158,7 +158,7 @@ A failed build sends a failure card to the deploy channel with project, environm
 
 - Accept: a build broken in the deploy stage; the failure card arrives with the build link.
 - Refuse: a build aborted manually sends no card.
-- Today: **todo**.
+- Today: **done**. `DEPLOY_STATUS=failure` (set by the `Jenkinsfile` helper) posts `deploy_failed` (`src/cards.py:217`) with environment, commit (left out when the build failed before the checkout) and an "Open build" link from `BUILD_URL`, with no GitHub API call (`src/main.py:176`). Any other status, such as `aborted`, posts nothing (`src/main.py:186`); the `Jenkinsfile` has no `post { aborted }` (`Jenkinsfile:62`).
 
 ### Cross-cutting rules
 
@@ -167,8 +167,9 @@ A failed build sends a failure card to the deploy channel with project, environm
 - Accept: a failure to post to Teams during a PR event is logged and the job ends green.
 - Accept: a failure to post the deploy card makes the stage unstable, never the build red.
 - Accept: when a DM POST fails, the channel gets an error card. If the POST that failed was the channel's own, only the log remains.
+- Accept: a scheduled routine whose channel card fails to post ends with an error. A failed conflict DM follows the DM rule above and does not change the exit code.
 - Refuse: a scheduled routine in which all repos failed ends with an error (it does not block a PR, and a silent error would hide the problem).
-- Today: **partial**. A failed POST is logged and never raises (`src/teams.py:32`). A PR event always exits 0 (`src/main.py:267`). A failed DM POST posts an error card to the channel, and a failed error card is only logged (`src/main.py:62`, `src/cards.py:192`). Deploy mode exits 1 when the card is not posted (`src/main.py:262`); the unstable stage waits for the Jenkinsfile `post` block (BR-010, BR-011).
+- Today: **done**. A failed POST is logged and never raises (`src/teams.py:32`). A PR event always exits 0 (`src/main.py:255`). A failed DM POST posts an error card to the channel, and a failed error card is only logged (`src/notify.py:50`, `src/cards.py:264`). Deploy mode exits 1 when the card is not posted or on an unexpected error (`src/main.py:269`), and the `Jenkinsfile` `catchError` turns that into an unstable post stage, never a red build (`Jenkinsfile:69`). A routine exits 1 only when every repo failed (`src/routines.py:51`) or its channel card was not posted (`src/routines.py:235`), and on an unexpected error (`src/main.py:224`); otherwise 0.
 
 #### BR-013 Cost
 
@@ -188,7 +189,7 @@ A failed build sends a failure card to the deploy channel with project, environm
 - Accept: code, comments, docs and examples do not name a company, client or tenant. Examples use `example.com` and `org/repo`.
 - Accept: real data (emails, logins, webhooks) lives only in `config/user-map.yml`, `config/repos.yml` and in secrets. The `*.example.yml` files carry only neutral examples.
 - Accept: the template ships no `config/user-map.yml` and no `config/repos.yml`, only their `*.example.yml`.
-- Today: **partial**. `config/user-map.yml` left the repo; the README still uses the author's test tenant.
+- Today: **partial**. `config/user-map.yml` left the repo; the `Jenkinsfile` is neutral (`org/repo`, `my-app`); the README still uses the author's test tenant.
 
 ## 6. Configuration
 
@@ -199,8 +200,9 @@ A failed build sends a failure card to the deploy channel with project, environm
 | `TEAMS_DEPLOY_WEBHOOK` | credential | Jenkins | no | BR-010, BR-011 |
 | `SSO_TOKEN` | secret | org or each project repo, central repo for the routines | no | BR-002 (teams), BR-006 |
 | `CENTRAL_REPO_TOKEN` | secret, fine-grained PAT or GitHub App, `Contents: Read` on the central repo | org or each project repo | only when the central repo is private and is not the caller | BR-001 to BR-006 (checkout of the scripts, ADR-0008) |
-| Cross-repo token | GitHub App or fine-grained PAT, `Pull requests: Read` | central repo | only with more than one repo | BR-007 to BR-009 |
-| `GITHUB_TOKEN` | credential | Jenkins | yes for deploy | BR-010 |
+| `REPOS_READ_TOKEN` | secret, fine-grained PAT or GitHub App token, `Pull requests: Read` and `Issues: Read` (timeline) on every repo in the registry | central repo | only with more than one repo; `github.token` reads the central repo alone (ADR-0009) | BR-007 to BR-009 |
+| `GITHUB_TOKEN` | credential | Jenkins; reads the project repo and, when private, the central repo | yes for deploy | BR-010 |
+| `TEAMS_CENTRAL_REPO`, `TEAMS_CENTRAL_REF` | Jenkinsfile `environment`; the ref is a commit SHA | Jenkins | yes for deploy | BR-010, BR-011 |
 | `config/user-map.yml` | file, created from `config/user-map.example.yml` | central repo | yes | BR-001 to BR-006 |
 | `config/repos.yml` | file, created from `config/repos.example.yml` | central repo | yes for routines | BR-007 to BR-009 |
 

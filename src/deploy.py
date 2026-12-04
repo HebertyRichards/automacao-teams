@@ -1,7 +1,7 @@
-"""Lista os commits incluídos num deploy (range base..head) via API do GitHub.
+"""Lists the commits of a deploy (range base..head) through the GitHub API.
 
-Usado pelo modo `--deploy` (disparado pelo Jenkins no build). O range vem do
-próprio build: no Jenkins, `GIT_PREVIOUS_SUCCESSFUL_COMMIT`..`GIT_COMMIT`.
+Used by deploy mode (run by Jenkins in the post block). The range comes from
+the build itself: in Jenkins, `GIT_PREVIOUS_SUCCESSFUL_COMMIT`..`GIT_COMMIT`.
 """
 
 import requests
@@ -12,11 +12,11 @@ API = "https://api.github.com"
 
 
 def commits_between(repo: str, base: str, head: str, token: str) -> list[DeployCommit]:
-    """Commits entre `base` e `head` (exclui `base`, inclui `head`)."""
+    """Commits between `base` and `head` (excludes `base`, includes `head`)."""
     if not token:
-        raise RuntimeError("GITHUB_TOKEN não definido.")
+        raise RuntimeError("GITHUB_TOKEN is not set.")
     if not base or not head:
-        raise RuntimeError("Deploy: refs de base/head ausentes.")
+        raise RuntimeError("Deploy: base/head refs are missing.")
 
     headers = {
         "Authorization": f"Bearer {token}",
@@ -35,7 +35,7 @@ def commits_between(repo: str, base: str, head: str, token: str) -> list[DeployC
         resp.raise_for_status()
         batch = resp.json().get("commits") or []
         raw.extend(batch)
-        if len(batch) < 100:      # última página do array de commits
+        if len(batch) < 100:      # last page of the commits array
             break
         page += 1
 
@@ -43,9 +43,9 @@ def commits_between(repo: str, base: str, head: str, token: str) -> list[DeployC
 
 
 def latest_commit(repo: str, head: str, token: str) -> list[DeployCommit]:
-    """Só o commit `head` — fallback pro 1º build (sem baseline anterior)."""
+    """Only the `head` commit: fallback for the first build (no baseline)."""
     if not token:
-        raise RuntimeError("GITHUB_TOKEN não definido.")
+        raise RuntimeError("GITHUB_TOKEN is not set.")
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",

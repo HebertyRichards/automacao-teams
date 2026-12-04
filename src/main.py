@@ -2,22 +2,24 @@ import json
 import os
 import sys
 import traceback
-from typing import NamedTuple
 
 import cards
 import deploy
 import github_pr
 import mapping
+import registry
+import routines
 from mapping import EmailResolver
 from models import (
     IssueCommentEvent,
-    PullRequest,
     PullRequestEvent,
     ReviewCommentEvent,
     ReviewEvent,
 )
+# The DM path is shared with the daily routine (BR-008).
+from notify import PrRef, is_bot as _is_bot, pr_ref as _ref, send_dm as _send_dm
 from settings import Settings
-from teams import Delivery, TeamsClient
+from teams import TeamsClient
 
 
 def _load_event() -> dict:
@@ -26,43 +28,6 @@ def _load_event() -> dict:
         return {}
     with open(path, encoding="utf-8") as fh:
         return json.load(fh)
-
-
-class PrRef(NamedTuple):
-    """The PR fields the error card needs (BR-012). A conversation comment
-    has no PullRequest object, only the issue fields."""
-    number: int
-    title: str
-    url: str
-    repo: str
-
-
-def _ref(pr: PullRequest) -> PrRef:
-    return PrRef(pr.number, pr.title, pr.html_url, pr.base.repo.full_name)
-
-
-def _send_dm(teams: TeamsClient, resolver: EmailResolver, login: str,
-             card: dict, ref: PrRef, kind: str) -> None:
-    """Resolve the login, post the DM and report a failed POST (BR-012).
-
-    The error card goes through a plain channel post. If that post fails too,
-    only the log remains: there is no error card about the error card.
-    """
-    if not teams.dm_webhook:
-        # Checked before resolving so the SSO is not queried for nothing.
-        print("TEAMS_DM_WEBHOOK is not set; DM skipped.")
-        return
-    email = resolver.email_for(login)
-    if not email:
-        print(f"DM to {login or '(no login)'} skipped ({kind}).")
-        return
-    if teams.post_dm(email, card) is not Delivery.FAILED:
-        return
-    print(f"DM to {login} failed ({kind}); posting an error card to the channel.")
-    error = cards.delivery_error(ref.number, ref.title, ref.url, ref.repo,
-                                 login, kind)
-    if not teams.post_channel(error):
-        print("Error card not posted; the failure stays in this log only.")
 
 
 def _without_author(mentions: list[dict[str, str]], author: str,
@@ -201,9 +166,28 @@ def handle_review_comment(event: ReviewCommentEvent, teams: TeamsClient,
 
 
 def handle_deploy(settings: Settings, teams: TeamsClient) -> bool:
-    """Deploy card from Jenkins (BR-010). Returns False when the POST failed."""
-    base = settings.deploy_base or os.environ.get("GIT_PREVIOUS_SUCCESSFUL_COMMIT", "")
+    """Deploy card from Jenkins (BR-010, BR-011).
+
+    Returns False when the POST failed. The status comes from DEPLOY_STATUS
+    and defaults to success.
+    """
+    status = (settings.deploy_status or "success").strip().lower()
     head = settings.deploy_head or os.environ.get("GIT_COMMIT", "")
+
+    if status == "failure":
+        # BR-011: no GitHub API call; head may be empty when the build failed
+        # before the checkout.
+        card = cards.deploy_failed(settings.github_repository,
+                                   settings.deploy_project,
+                                   settings.deploy_env, head,
+                                   settings.build_url)
+        return teams.post_deploy(card)
+
+    if status != "success":
+        print(f"Deploy status '{status}': no card (BR-011).")
+        return True
+
+    base = settings.deploy_base or os.environ.get("GIT_PREVIOUS_SUCCESSFUL_COMMIT", "")
     if not head:
         raise RuntimeError("Deploy: set DEPLOY_HEAD (or run in Jenkins with GIT_COMMIT).")
 
@@ -219,10 +203,6 @@ def handle_deploy(settings: Settings, teams: TeamsClient) -> bool:
     card = cards.deploy_card(settings.github_repository, settings.deploy_project,
                              base or head, head, commits, settings.deploy_env)
     return teams.post_deploy(card)
-
-
-def _is_bot(user) -> bool:
-    return user.type.lower() == "bot" or user.login.lower().endswith("[bot]")
 
 
 def _handle_pr_event(settings: Settings, teams: TeamsClient) -> None:
@@ -250,6 +230,30 @@ def _handle_pr_event(settings: Settings, teams: TeamsClient) -> None:
         print(f"Event '{event_name}' not handled; nothing to do.")
 
 
+def _where(exc: Exception) -> str:
+    """File and line of the failure, preferring this project's own frames.
+    Used instead of str(exc), which may hold a URL or an email."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    frames = traceback.extract_tb(exc.__traceback__)
+    own = [f for f in frames if os.path.abspath(f.filename).startswith(here)]
+    frame = (own or frames)[-1]
+    return f"{os.path.basename(frame.filename)}:{frame.lineno}"
+
+
+def _run_routine(mode: str, settings: Settings, teams: TeamsClient) -> int:
+    """Scheduled routine (BR-007 to BR-009). Returns the process exit code.
+
+    An unexpected error ends with 1: a routine blocks no PR, and a silent
+    failure would hide the problem (BR-012).
+    """
+    try:
+        reg = registry.load(settings.repos_path, settings.github_repository)
+        return routines.ROUTINES[mode](settings, teams, reg)
+    except Exception as exc:
+        print(f"Routine {mode} aborted: {type(exc).__name__} at {_where(exc)}.")
+        return 1
+
+
 def main() -> None:
     settings = Settings()
     teams = TeamsClient(settings.teams_channel_webhook, settings.teams_dm_webhook,
@@ -257,22 +261,28 @@ def main() -> None:
 
     mode = (settings.notify_mode or os.environ.get("NOTIFY_MODE", "")).lower()
     if mode == "deploy" or "--deploy" in sys.argv:
-        if not handle_deploy(settings, teams):
-            # Jenkins turns this into an unstable stage (BR-012).
+        # Exit 1 (not posted, or an error) makes the Jenkinsfile post stage
+        # unstable, never the build red (BR-012). Only the exception class and
+        # the failing line are logged; str(exc) may hold a URL.
+        try:
+            ok = handle_deploy(settings, teams)
+        except Exception as exc:
+            print(f"Deploy notification aborted: {type(exc).__name__} "
+                  f"at {_where(exc)}.")
+            sys.exit(1)
+        if not ok:
             sys.exit(1)
         return
+
+    if mode in routines.ROUTINES:
+        sys.exit(_run_routine(mode, settings, teams))
 
     # BR-012: a PR event always ends with exit 0. Only the exception class and
     # the failing line are logged; str(exc) may hold a URL or an email.
     try:
         _handle_pr_event(settings, teams)
     except Exception as exc:
-        here = os.path.dirname(os.path.abspath(__file__))
-        frames = traceback.extract_tb(exc.__traceback__)
-        own = [f for f in frames if os.path.abspath(f.filename).startswith(here)]
-        frame = (own or frames)[-1]
-        print(f"Notification aborted: {type(exc).__name__} at "
-              f"{os.path.basename(frame.filename)}:{frame.lineno}.")
+        print(f"Notification aborted: {type(exc).__name__} at {_where(exc)}.")
 
 
 if __name__ == "__main__":

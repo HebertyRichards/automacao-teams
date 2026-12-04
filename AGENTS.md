@@ -34,20 +34,24 @@ Template that notifies Microsoft Teams about GitHub PRs (via GitHub Actions) and
 ```
 .github/workflows/pr-notify.yml  reusable workflow for PR events; filters in the job if:
 .github/workflows/notify.yml     this repo calling its own reusable workflow
+.github/workflows/routines.yml   scheduled routines: digest, daily routine, metrics
 .github/actionlint.yaml          actionlint exceptions
 examples/notify-stub.yml         stub a project repo copies
-src/main.py                      entry point; routes by event or deploy mode
+src/main.py                      entry point; routes by event, deploy mode or routine
+src/routines.py                  digest, daily routine and weekly metrics
+src/registry.py                  reads config/repos.yml
+src/notify.py                    DM path shared by PR events and routines
 src/models.py                    GitHub payloads (Pydantic)
 src/settings.py                  environment variables
 src/cards.py                     Adaptive Cards
 src/teams.py                     POST to the Power Automate flows
 src/mapping.py                   reads config/user-map.yml
 src/sso.py                       login to email via SAML SSO
-src/github_pr.py                 open PRs (REST API)
+src/github_pr.py                 PRs, timeline and team members (REST API)
 src/deploy.py                    commits of the deploy range
 config/user-map.example.yml      user map template, neutral; the template ships no config/user-map.yml
 config/repos.example.yml         registry template, neutral
-Jenkinsfile                      example deploy notification
+Jenkinsfile                      example post block for the deploy notification
 docs/PRD.md                      business rules
 docs/adr/                        decisions
 ```
@@ -67,7 +71,15 @@ TEAMS_CHANNEL_WEBHOOK=... python src/main.py
 
 # simulate a deploy
 NOTIFY_MODE=deploy GITHUB_REPOSITORY=org/repo GITHUB_TOKEN=... \
-DEPLOY_HEAD=<sha> DEPLOY_BASE=<sha> TEAMS_CHANNEL_WEBHOOK=... python src/main.py
+DEPLOY_STATUS=success DEPLOY_HEAD=<sha> DEPLOY_BASE=<sha> TEAMS_CHANNEL_WEBHOOK=... python src/main.py
+
+# simulate a failed deploy (no GitHub call)
+NOTIFY_MODE=deploy DEPLOY_STATUS=failure GITHUB_REPOSITORY=org/repo \
+DEPLOY_HEAD=<sha> BUILD_URL=https://jenkins.example.com/job/my-app/1/ \
+TEAMS_CHANNEL_WEBHOOK=... python src/main.py
+
+# simulate a routine (digest, daily or metrics)
+NOTIFY_MODE=digest GITHUB_REPOSITORY=org/repo GITHUB_TOKEN=... TEAMS_CHANNEL_WEBHOOK=... python src/main.py
 
 actionlint                                       # if installed; reads .github/actionlint.yaml
 ```
