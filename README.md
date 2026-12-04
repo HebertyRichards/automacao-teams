@@ -1,284 +1,170 @@
 # automacao-teams
 
-Notifica o **Microsoft Teams** sobre Pull Requests do GitHub, usando **GitHub Actions** + **Power Automate**. Sem servidor, sem Azure Bot.
+Template that notifies Microsoft Teams about GitHub pull requests and Jenkins deploys. GitHub Actions and Jenkins POST to Power Automate flows, and the flows post to Teams. There is no server and no Azure Bot.
 
-## O que faz
+The rules live in [`docs/PRD.md`](docs/PRD.md), the vocabulary in [`CONTEXT.md`](CONTEXT.md) and the decisions in [`docs/adr/`](docs/adr/). This README covers installation and troubleshooting.
 
-- **No grupo/canal** (aprovadores): quando uma PR é **aberta / reaberta / fica pronta** (drafts são ignorados), **@mencionando os aprovadores**.
-- **Na DM do autor** (Flow bot): quando a PR é **aprovada**, alguém **pede alterações**, é **fechada** ou é **mergeada** (mostrando a branch `origem → destino`).
-- **Lista única de PRs abertas** (opcional): **UMA** mensagem que é **atualizada no lugar** (não reposta, sem flood), referenciada pelo message-id guardado como variável do repo (o **"vars token"**).
-- **Deploy** (opcional, via **Jenkins**): card *"projeto deployado com os commits a seguir"* — disparado no **build**, não a cada commit.
-- **E-mail via SSO/SAML** (opcional): resolve `login do GitHub → e-mail do Teams` **automaticamente** pela API do GitHub, sem mapa manual.
+## What it sends
 
-```
-Evento de PR ─► GitHub Actions ─► POST ─► Power Automate ─► Teams (grupo / DM / lista)
-Deploy       ─► Jenkins        ─► POST ─► Power Automate ─► Teams (deploy)
-```
-
-## Eventos cobertos
-
-| Evento do GitHub | Para onde vai | Mensagem |
-|---|---|---|
-| PR `opened` / `reopened` / `ready_for_review` (não-draft) | grupo | 🆕 Nova PR + @menção de aprovadores + times (ex.: QA) |
-| PR `review_requested` (pedir review / re-request) | DM revisor | 🔍 Fulano pediu sua revisão na PR |
-| review `approved` | DM autor | ✅ Fulano aprovou sua PR |
-| review `changes_requested` | DM autor | 📝 Fulano pediu alterações |
-| `pull_request_review_comment` (comentário em **código**) | DM autor | 💬 Fulano comentou na sua PR (bots **não** notificam) |
-| PR `closed` (sem merge) | DM autor | 🚫 PR fechada sem merge (com branch) |
-| PR `closed` (com merge) | DM autor | 🎉 PR mergeada (com branch `origem → destino`) |
-| PR `opened`/`reopened`/`ready`/`closed` | lista | 🔄 atualiza a mensagem única de PRs abertas |
-| `schedule` / `workflow_dispatch` | lista | 🔄 atualiza a mensagem única de PRs abertas |
-| comentário **`/github`** numa PR | lista | 🔄 força o refresh da mensagem única |
-| deploy (Jenkins) | deploy | 🚀 projeto deployado + commits do range |
-
-## Estrutura
-
-```
-.github/workflows/notify.yml   # workflow que ESTE repo consome (dispara nos eventos)
-src/
-  main.py        # roteia por evento / modo deploy
-  models.py      # modelos Pydantic do evento do GitHub
-  settings.py    # config de ambiente (pydantic-settings)
-  teams.py       # POST nos webhooks do Power Automate (canal/dm/lista/deploy)
-  github_pr.py   # lista PRs abertas via API REST
-  deploy.py      # commits do range (API compare) p/ o card de deploy
-  sso.py         # login -> email via SAML SSO (GraphQL)
-  cards.py       # Adaptive Cards
-  mapping.py     # github login -> email / aprovadores
-config/user-map.yml            # mapa github↔teams + aprovadores
-ci/Jenkinsfile.deploy          # exemplo de pipeline p/ o card de deploy
-```
-
-> Modelo **auto-contido**: o próprio repositório consome o `notify.yml`. Para usar em
-> outro repo, basta **copiar** `src/`, `requirements.txt`, `config/user-map.yml` e
-> `.github/workflows/notify.yml` para lá.
-
----
-
-## Como implementar (passo a passo)
-
-### 1. Criar os 2 fluxos no Power Automate (`make.powerautomate.com`)
-
-Os dois usam o gatilho **"Quando uma solicitação de webhook do Teams é recebida"** + a ação **"Postar cartão em um chat ou canal"**.
-
-> ⚠️ **PONTO CRÍTICO (causa de erro 401):** no card do **gatilho**, em
-> **"Quem pode disparar o fluxo?"**, selecione **"Qualquer pessoa"**.
-> Se ficar em "Qualquer usuário no meu locatário", o GitHub recebe **401** e a URL
-> sai **sem `sig`**. Só com "Qualquer pessoa" a URL ganha o `&sig=...` e funciona.
-
-**Fluxo do GRUPO** → secret `TEAMS_CHANNEL_WEBHOOK`
-- Postar como: **Bot do fluxo**
-- Postar em: **Chat em grupo** → selecione o grupo
-- Cartão Adaptável: expressão **`triggerBody()?['card']`**
-
-**Fluxo da DM** → secret `TEAMS_DM_WEBHOOK`
-- Postar como: **Bot do fluxo**
-- Postar em: **Conversar com o bot do Flow**
-- Destinatário: expressão **`triggerBody()?['recipient']`** (dinâmico = vai pro autor da PR)
-- Cartão Adaptável: expressão **`triggerBody()?['card']`**
-
-Em cada fluxo: **Salvar** → clicar no **gatilho** → copiar a **"URL de POST HTTP"** (confira que termina com `&sig=...`).
-
-### 2. Cadastrar os secrets (no repo, em `Settings → Secrets and variables → Actions`)
-
-| Secret / Variable | Tipo | Obrigatório | Valor |
+| Trigger | Destination | Card | Rule |
 |---|---|---|---|
-| `TEAMS_CHANNEL_WEBHOOK` | secret | sim | URL do fluxo do grupo |
-| `TEAMS_DM_WEBHOOK` | secret | opcional | URL do fluxo da DM |
-| `TEAMS_LIST_WEBHOOK` | secret | opcional | URL do fluxo da **lista única** (update-in-place) |
-| `SSO_TOKEN` | secret | opcional | PAT/GitHub App com `admin:org` — **só** pro SSO |
-| `GH_VARS_TOKEN` | secret | opcional | PAT/GitHub App com escopo p/ gravar variables — **só** pro vars token |
-| `TEAMS_PR_MESSAGE_ID` | **variable** | auto | o **"vars token"** — gravado pelo próprio workflow |
+| PR opened, reopened or out of draft | channel | New PR, with @mentions of the approvers and reviewer groups | BR-001 |
+| Review requested from a user or a team | DM to each reviewer | Review requested | BR-002 |
+| Review submitted as approved or changes requested | DM to the author | Approved / changes requested | BR-003 |
+| Code comment or conversation comment by someone else | DM to the author | Comment, with an excerpt and a link | BR-004 |
+| PR closed | DM to the author | Merged (with `source → target`) or closed without merge | BR-005 |
+| Monday, Wednesday and Friday | channel | Open PRs of every repo in the registry | BR-007 |
+| Every business day | channel, DM | Full review queue, stale PRs; DM to the author of a PR with conflicts | BR-008 |
+| Every Monday | channel | PRs merged into each base branch last week | BR-009 |
+| Jenkins build succeeded | deploy channel | Deploy, with the commits of the range | BR-010 |
+| Jenkins build failed | deploy channel | Deploy failed, with the build link | BR-011 |
 
-> **Deploy (Jenkins)** usa credenciais no próprio Jenkins (`teams-deploy-webhook`,
-> `github-token`), **não** secrets do GitHub. Veja a seção Jenkins abaixo.
+Bots never trigger a notification and never get a DM. A draft PR is not announced. A comment by the author on their own PR does not notify.
 
-> ⚠️ O `TEAMS_PR_MESSAGE_ID` é uma **variable** (não secret), criada/atualizada
-> **automaticamente** pelo workflow após a primeira postagem da lista. Para gravá-la o
-> workflow usa o `GH_VARS_TOKEN` (**separado** do `SSO_TOKEN`): PAT com `repo` ou
-> GitHub App com permissão *Variables: write*.
+## How it is laid out
 
-### 3. Preencher `config/user-map.yml`
-
-Todos no mesmo formato de mapa `Nome/Login: email`:
-
-```yaml
-users:                                   # DM pro autor (login GitHub -> email Teams)
-  SeuLoginGitHub: voce@tenant.onmicrosoft.com
-approvers:                               # @mencionados no canal quando abre PR
-  Fulano: fulano@tenant.onmicrosoft.com
-  Beltrano: beltrano@tenant.onmicrosoft.com
-reviewers:                               # time(s) @mencionado(s) junto (ex.: QA)
-  QA: qa@tenant.onmicrosoft.com
-  DevOps: devops@tenant.onmicrosoft.com
+```
+project repo (stub)  --workflow_call-->  central repo: pr-notify.yml  --POST-->  Power Automate  -->  Teams
+central repo: routines.yml (cron)                                     --POST-->  Power Automate  -->  Teams
+Jenkins post block (downloads the central repo)                       --POST-->  Power Automate  -->  Teams
 ```
 
-> O e-mail (em `users`, `approvers` e `reviewers`) tem que ser o mesmo com que a pessoa
-> entra no Teams, e deve ser **usuário nativo do tenant** (convidado não recebe DM do Flow bot).
+- The organization creates its own central repo from this template. It holds the code, `config/user-map.yml`, `config/repos.yml` and the scheduled routines (ADR-0001).
+- Each project repo has a stub, [`examples/notify-stub.yml`](examples/notify-stub.yml), that declares the PR events and calls the reusable workflow of the central repo, pinned by SHA.
+- Every filter (draft, bot, author, review state) is in the job `if:`, so an event that sends no message starts no job and is not billed (BR-013, ADR-0002).
+- The routines run once per organization, in the central repo, never in the project repos (ADR-0009).
+- A single-repo organization uses the central repo as its own caller: [`.github/workflows/notify.yml`](.github/workflows/notify.yml) already does that.
 
-**Formas de preencher o `users:`** (login do GitHub → e-mail do Teams):
+## Installation
 
-| Forma | Como | Quando usar |
-|---|---|---|
-| **Mapa explícito** | listar `login: email` | confiável; ideal quando login ≠ e-mail |
-| **Convenção `email_domain`** | `email_domain: geeknine.onmicrosoft.com` → deriva `{login}@dominio` | só se o **login == prefixo do e-mail** |
-| **SSO (GitHub Enterprise)** | busca o e-mail real pela API | automático; ver seção SSO abaixo |
+### 1. Create the central repo
 
-### 4. Garantir que o `notify.yml` está na branch `main`
+Create a repo in your organization from this template, for example `org/teams-central`. Everything below happens in it unless a step says otherwise.
 
-Eventos `pull_request` rodam a versão do workflow que está na **branch base**. Então
-o `notify.yml` precisa já estar na `main` **antes** de abrir a PR de teste.
+### 2. Create the Power Automate flows
 
-### 5. Testar
+In Power Automate, create one flow per destination. Each one uses the trigger "When a Teams webhook request is received" and the action "Post card in a chat or channel".
 
-Crie uma branch a partir da `main` → faça qualquer mudança → **abra uma PR (não-draft)**.
-- Acompanhe em **Actions**.
-- O card cai no grupo (com @menção). Aprove / feche / faça merge para disparar as DMs.
-- Confira a entrega em **Power Automate → Meus fluxos → histórico de execuções**.
+In the trigger, set "Who can trigger the flow?" to "Anyone". With "Any user in my tenant", the URL comes without the `sig` parameter and GitHub gets HTTP 401.
 
----
+| Flow | Post as | Post in | Recipient | Adaptive Card | Secret |
+|---|---|---|---|---|---|
+| Channel | Flow bot | Group chat or Channel, pick yours | | `triggerBody()?['card']` | `TEAMS_CHANNEL_WEBHOOK` |
+| DM | Flow bot | Chat with Flow bot | `triggerBody()?['recipient']` | `triggerBody()?['card']` | `TEAMS_DM_WEBHOOK` |
+| Deploy (optional) | Flow bot | Group chat or Channel | | `triggerBody()?['card']` | `TEAMS_DEPLOY_WEBHOOK` (Jenkins) |
 
-## Quando a mensagem é enviada (e o que pode faltar)
+Save each flow, open the trigger and copy the HTTP POST URL. It must end with `&sig=...`. The payloads are `{"card": {...}}` for the channel and deploy flows and `{"recipient": "<email>", "card": {...}}` for the DM flow.
 
-### Mensagens de GRUPO (PR aberta)
-São enviadas se:
-- ✅ `TEAMS_CHANNEL_WEBHOOK` cadastrado **e** o fluxo do grupo com **"Qualquer pessoa"**.
-- ✅ a PR **não é draft** (drafts são ignorados de propósito).
-- A **@menção** só "pinga" se os e-mails de `approvers` forem **usuários do tenant** que estão **no grupo**.
-- **Não depende** do `users:` — a notificação no grupo sai mesmo sem mapeamento.
+The Flow bot DMs only native users of the tenant. A guest gets nothing, and the flow run history shows the failure.
 
-> A **lista única de PRs** (📋) é um fluxo separado (`TEAMS_LIST_WEBHOOK`); se o secret
-> não existir, o refresh é ignorado silenciosamente. Veja a seção *"Lista única"*.
+### 3. Fill in the config
 
-### Mensagens de DM (aprovada, alteração, comentário em código, fechada, mergeada)
-Só chegam se **TODAS** estas forem verdade:
-1. ✅ `TEAMS_DM_WEBHOOK` cadastrado **e** o fluxo da DM com **"Qualquer pessoa"**.
-2. ✅ o **login do GitHub do autor** resolve um e-mail (SSO, `users:` ou `email_domain`).
-3. ✅ esse e-mail é **usuário NATIVO do tenant** (convidado/gmail **não** recebe DM).
-4. ✅ (para review/comentário) quem agiu **não é o próprio autor** (auto-ação é ignorada).
+Copy the examples and fill them in. The template ships only the examples.
 
-> **Comentários:** só **comentário em código** (`pull_request_review_comment`) gera DM.
-> Comentário na **conversa** da PR **não** notifica, e **bots não geram DM**.
-
-### Por que "não chegou nada" — diagnóstico rápido
-
-| Sintoma | Onde ver | Causa provável |
-|---|---|---|
-| `TEAMS_DM_WEBHOOK não configurado — DM ignorada.` | log do Actions | secret da DM não existe |
-| `Sem e-mail do destinatário — DM ignorada.` | log do Actions | login não está em `users` (nem `email_domain`) |
-| `401 Unauthorized` | log do Actions | fluxo sem **"Qualquer pessoa"** ou URL sem `sig` |
-| Actions **verde**, mas DM não chega | **Power Automate → histórico** | e-mail não é usuário nativo do tenant (Flow não acha a pessoa) |
-| Nenhum run apareceu | aba Actions | `notify.yml` não está na `main` / evento não habilitado |
-
-> ⚠️ Atenção ao 4º caso: o GitHub recebe **202 (sucesso)** ao chamar o fluxo, então o
-> Actions fica **verde** mesmo quando o Power Automate **falha** internamente em achar a
-> pessoa. Se o Actions passou mas a DM não veio, **confira o histórico do fluxo no Power Automate**.
-
----
-
-## SSO (GitHub Enterprise) — mapeamento automático
-
-Se a empresa usa **GitHub Enterprise Cloud com SAML/SSO ligado ao Azure AD**, dá pra
-descobrir o e-mail real de cada pessoa **automaticamente** — sem mapa manual nem convenção.
-
-**Como funciona:** no SSO, cada usuário do GitHub fica vinculado a uma identidade externa
-(o e-mail/UPN do Azure AD). Esse vínculo é consultável pela **API GraphQL** do GitHub:
-
-```graphql
-query($org: String!) {
-  organization(login: $org) {
-    samlIdentityProvider {
-      externalIdentities(first: 100) {
-        nodes {
-          user { login }                 # login do GitHub
-          samlIdentity { nameId }        # e-mail/UPN do Azure AD (Teams)
-        }
-      }
-    }
-  }
-}
+```bash
+cp config/user-map.example.yml config/user-map.yml
+cp config/repos.example.yml config/repos.yml
 ```
 
-Isso está **implementado** em `src/sso.py`: o mapa `login → e-mail` é montado em tempo
-de execução, **zero manutenção**. O **SSO é a fonte principal**; o `user-map.yml` é só
-fallback. Precedência:
+`config/user-map.yml` maps GitHub logins to Teams emails and lists the approvers and reviewer groups mentioned on the new PR card. The email of a person is resolved in this order (BR-006, ADR-0006):
 
-**SSO (principal) → `users:` (fallback) → convenção `email_domain`**.
+1. the org SAML SSO, when `SSO_TOKEN` is set;
+2. `users` in the user map;
+3. `<login>@<email_domain>`, when `email_domain` is set.
 
-Vale também pros **aprovadores**: liste-os por `login` que o e-mail da @menção vem do
-SSO; o `email` no yml só entra se o SSO não resolver aquele login.
+A login none of them resolves gets no DM, and the log names the login.
 
-**Como ligar:**
-1. Crie um **PAT** (ou GitHub App) com escopo **`admin:org`** (ou `read:org`).
-2. Cadastre como secret **`SSO_TOKEN`** (o workflow já injeta `GITHUB_ORG`).
-3. Pronto — o SSO passa a resolver os e-mails. Se o token faltar ou a org não tiver
-   IdP, o código cai de volta no mapa manual (best-effort, não quebra).
+`config/repos.yml` is the registry: the repos the routines read, the base branch of each one and the routine settings (`timezone`, `backlog_threshold`, `stale_days`). A repo without `base` is left out of the weekly metrics. Without the file, the routines read the central repo only.
 
-> ⚠️ O `GITHUB_TOKEN` padrão do Actions **não** consegue ler o `samlIdentityProvider`
-> — por isso o SSO exige um token próprio (`SSO_TOKEN`).
+### 4. Add the secrets
 
----
+| Secret | Where | Needed | Value |
+|---|---|---|---|
+| `TEAMS_CHANNEL_WEBHOOK` | org, or each project repo and the central repo | yes | URL of the channel flow |
+| `TEAMS_DM_WEBHOOK` | same | no; DMs are skipped without it | URL of the DM flow |
+| `SSO_TOKEN` | same | no | Token that reads the org SAML identities and team members. It must not have code scope |
+| `CENTRAL_REPO_TOKEN` | org or each project repo | only when the central repo is private and is not the caller | Fine-grained PAT or GitHub App with `Contents: Read` on the central repo |
+| `REPOS_READ_TOKEN` | central repo | only with more than one repo in the registry | Fine-grained PAT or GitHub App with `Pull requests: Read` and `Issues: Read` on every repo of the registry |
 
-## Lista única de PRs ("vars token") — sem flood
+The reusable workflow gets the secrets of the caller through `secrets: inherit`, not the secrets of the central repo (ADR-0008). Org secrets visible to every project repo are the shortest path. The routines run in the central repo, so it needs the webhooks too.
 
-Em vez de postar a lista a cada evento (o que **floodaria** o chat), mantemos **UMA**
-mensagem que é **atualizada no lugar**. O message-id dessa mensagem é o **"vars token"**:
-guardado como **variável do repositório** (`TEAMS_PR_MESSAGE_ID`) pelo próprio workflow.
+The default Actions `GITHUB_TOKEN` cannot read the SAML identity provider, so the SSO lookup needs its own token.
 
-**Fluxo `lista` no Power Automate** → secret `TEAMS_LIST_WEBHOOK`. Diferente dos outros,
-ele precisa **editar** e **responder com o id**:
-- Recebe `triggerBody()?['card']` e `triggerBody()?['message_id']`.
-- **Condição:** se `message_id` estiver **vazio** → ação **"Postar cartão"** (captura o id
-  gerado); senão → ação **"Atualizar um cartão adaptável em um chat ou canal"** usando o
-  `message_id`.
-- No fim, **"Responder à solicitação de webhook do Teams"** com corpo
-  `{"message_id": "<id da mensagem>"}` (o `id` que a ação de postar retornou).
+### 5. Let the project repos call a private central repo
 
-O workflow lê `vars.TEAMS_PR_MESSAGE_ID`, chama o fluxo, e **grava de volta** o id
-retornado (passo *"Persistir message-id"* — usa o `SSO_TOKEN`). Assim a próxima execução
-**atualiza a mesma mensagem** em vez de criar outra.
+When the central repo is private, open its Settings > Actions > General > Access and allow access from repositories in the organization. The checkout of the scripts then uses `CENTRAL_REPO_TOKEN`.
 
-- **Refresh manual:** rode o workflow por **`workflow_dispatch`** ou comente **`/github`**
-  numa PR.
-- **Sem apagar/repostar:** por segurança, o fluxo só **posta/atualiza** — nunca apaga.
-- **Concurrency:** o workflow serializa os runs (`group: teams-notify-<repo>`,
-  `cancel-in-progress: false`) pra 2 PRs simultâneas não brigarem pelo vars token
-  nem duplicarem a mensagem.
+### 6. Add the stub to each project repo
 
-> **Limite de card:** listas (PRs e commits de deploy) são cortadas em **100 itens**
-> (com "… e mais N") — Adaptive Card estoura por volta de ~28KB.
+Copy [`examples/notify-stub.yml`](examples/notify-stub.yml) to `.github/workflows/teams-notify.yml` in the project repo. Replace `org/teams-central` with your central repo and the zeros with a commit SHA of it.
 
----
+A PR that adds the stub already runs it for its own `pull_request` events. GitHub runs `issue_comment` workflows from the default branch only, so conversation comments notify after the stub is merged.
 
-## Deploy via Jenkins — card com os commits
+Do not add events to the stub. Each event in `on:` has a rule in the PRD, and the filters in the reusable workflow assume these events only.
 
-O disparo é no **build/deploy**, não a cada commit. O script calcula o **range no git**
-(`GIT_PREVIOUS_SUCCESSFUL_COMMIT`..`GIT_COMMIT`, que o Jenkins expõe) e lista os commits
-via **API `compare`** do GitHub, montando o card 🚀 *"projeto deployado com os commits"*.
+### 7. Turn on the routines
 
-**Grupo do deploy:** por **padrão o deploy cai no MESMO grupo/canal das PRs** —
-reaproveita o webhook `teams-channel-webhook` (credencial do Jenkins). Se quiser o
-deploy em um **grupo SEPARADO**, descomente `TEAMS_DEPLOY_WEBHOOK` no
-[`Jenkinsfile`](Jenkinsfile) e crie a credencial por ambiente
-(`teams-deploy-webhook-<ambiente>`); quando setado, ele tem prioridade sobre o canal.
+[`.github/workflows/routines.yml`](.github/workflows/routines.yml) runs the routines in the central repo. GitHub runs `schedule` in UTC, and the registry `timezone` does not move the crons.
 
-**Multi-ambiente:** o parâmetro `DEPLOY_ENV` (`dev`/`homologacao`/`producao`) rotula o
-card e, se você usar grupo separado, seleciona a credencial certa — adicione ambientes
-na lista `choices` conforme precisar. Variáveis:
+| Routine | Default cron (UTC) | In America/Sao_Paulo |
+|---|---|---|
+| Digest (BR-007) | `0 11 * * 1,3,5` | Mon, Wed, Fri 8:00 |
+| Daily routine (BR-008) | `0 18 * * 1-5` | Mon to Fri 15:00 |
+| Weekly metrics (BR-009) | `30 11 * * 1` | Mon 8:30 |
 
-| Env | Uso |
+To change a time, edit the cron and the same string in the "Pick the routine" step of the workflow. To test a routine, run the workflow by hand (Actions > Teams routines > Run workflow) and pick it.
+
+The daily routine skips Saturday and Sunday in the grace period. It does not know holidays.
+
+### 8. Add the deploy notification to Jenkins
+
+Paste the `post` block and the `notifyTeams` helper of the [`Jenkinsfile`](Jenkinsfile) into the real pipeline, then set:
+
+- `GITHUB_REPOSITORY` and `DEPLOY_PROJECT` for the project;
+- `TEAMS_CENTRAL_REPO` and `TEAMS_CENTRAL_REF`, the central repo and a commit SHA of it;
+- the Jenkins credentials `github-token` and `teams-channel-webhook` (Secret text), and optionally `teams-deploy-webhook-<env>` for a separate deploy channel.
+
+The agent needs `curl`, `tar` and `python3` with `venv`. The helper downloads the central repo at the pinned SHA into `.teams-notify`, installs the requirements in a venv and runs the deploy mode.
+
+| Build result | Card |
 |---|---|
-| `NOTIFY_MODE=deploy` | ativa o modo deploy |
-| `TEAMS_CHANNEL_WEBHOOK` | webhook do grupo das PRs — usado por padrão pelo deploy |
-| `TEAMS_DEPLOY_WEBHOOK` | opcional — webhook de um **grupo separado** por ambiente (tem prioridade) |
-| `GITHUB_TOKEN` | leitura do repo (API compare) |
-| `GITHUB_REPOSITORY` | `owner/repo` |
-| `DEPLOY_PROJECT` / `DEPLOY_ENV` | nome do projeto e ambiente (rótulos do card) |
-| `DEPLOY_BASE` / `DEPLOY_HEAD` | opcional — sobrepõe o range (senão usa as vars do Jenkins) |
+| success | deploy card with the commits from `GIT_PREVIOUS_SUCCESSFUL_COMMIT` to `GIT_COMMIT`; the first build shows only the last commit |
+| failure | failure card with environment, commit and an "Open build" link |
+| aborted | none |
 
----
+A Teams failure turns only the post stage unstable. It never changes the build result (BR-012).
 
-## Notas
+## Updating
 
-- **Sem Azure / Graph / Bot:** a única "credencial" são as 2 URLs de fluxo (secrets).
-- O payload enviado é: grupo `{"card": {...}}` · DM `{"recipient": "email", "card": {...}}`.
+The stubs and the Jenkinsfile run the central repo at a pinned SHA, so a change in the central repo reaches a project only when its pin moves. To roll out a new version, update the SHA in each stub and `TEAMS_CENTRAL_REF` in each Jenkinsfile. The config files are read at the same SHA, so a new person in `user-map.yml` also needs the pin moved.
+
+## Troubleshooting
+
+A notification error never fails a PR job (BR-012). Look at the job log first, then at the flow run history.
+
+| Log line or symptom | Where | Cause |
+|---|---|---|
+| No job ran | Actions tab | Expected for a draft, a bot or an author's own comment. Otherwise, the stub is missing or not on the branch, or the event is not in `on:` |
+| Job skipped | Actions tab | The job `if:` filtered the event, as designed |
+| `Teams POST failed: HTTP 401` | job log | The flow trigger is not set to "Anyone", or the URL has no `sig` |
+| `TEAMS_DM_WEBHOOK is not set; DM skipped.` | job log | The secret is not visible to the caller repo |
+| `No email for <login>.` | job log | The login is in neither the SSO nor `users`, and `email_domain` is not set |
+| `SSO lookup failed (...)` | job log | `SSO_TOKEN` is invalid or lacks access; the user map was used instead |
+| `Org <org> has no SAML IdP; the SSO map is empty.` | job log | The org has no SAML SSO; the user map was used instead |
+| `DM to <login> failed (...)` | job log and channel | The DM POST failed; the channel got an error card |
+| `<repo>: not read (...)` | routine log | `REPOS_READ_TOKEN` does not reach that repo; the other repos continue |
+| Job green, DM never arrives | Power Automate run history | The flow answered 202 and failed later, usually because the email is a guest or not in the tenant |
+
+The flow always answers 202 first, so a failure inside Power Automate never shows in Actions.
+
+## Cost
+
+GitHub bills each job rounded up to one minute, and these jobs last a few seconds. The cost is the number of jobs:
+
+- every filter is in the job `if:`, and a skipped job is not billed;
+- a PR event starts at most one job;
+- the routines run once per organization, not once per repo.
+
+## Development
+
+See [`AGENTS.md`](AGENTS.md) for the project rules and the commands that simulate a PR event, a routine or a deploy locally.

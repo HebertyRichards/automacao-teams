@@ -189,7 +189,7 @@ A failed build sends a failure card to the deploy channel with project, environm
 - Accept: code, comments, docs and examples do not name a company, client or tenant. Examples use `example.com` and `org/repo`.
 - Accept: real data (emails, logins, webhooks) lives only in `config/user-map.yml`, `config/repos.yml` and in secrets. The `*.example.yml` files carry only neutral examples.
 - Accept: the template ships no `config/user-map.yml` and no `config/repos.yml`, only their `*.example.yml`.
-- Today: **partial**. `config/user-map.yml` left the repo; the `Jenkinsfile` is neutral (`org/repo`, `my-app`); the README still uses the author's test tenant.
+- Today: **done**. The template ships only `config/user-map.example.yml` and `config/repos.example.yml`; the `Jenkinsfile` uses `org/repo` and `my-app`; the README, rewritten from this PRD, uses only `org/...` examples (`README.md`).
 
 ## 6. Configuration
 
@@ -225,6 +225,54 @@ Removed: `TEAMS_LIST_WEBHOOK`, `GH_VARS_TOKEN`, the `TEAMS_PR_MESSAGE_ID` variab
 
 ## 8. Open questions (UNKNOWN)
 
-- Whether a private central repo can be called by project repos of the same org depends on `Settings > Actions > Access`. Document the step in the README.
-- Whether the Power Automate DM flow delivers to a guest user of the tenant. Today the README says it does not; confirm before it becomes a rule.
-- README.md still describes the old design. Rewrite it from this PRD once BR-001 to BR-014 are done.
+- Whether a private central repo can be called by project repos of the same org with only `Settings > Actions > General > Access` and `CENTRAL_REPO_TOKEN`. The README documents the step; confirm it on a real private repo.
+- Whether the Power Automate DM flow delivers to a guest user of the tenant. The README says it does not; confirm before it becomes a rule.
+- Which scope `SSO_TOKEN` needs to read `externalIdentities`. `src/sso.py` says `admin:org`, or `read:org` when the org policy allows it; ADR-0006 says read access to org members. Confirm on a real org and align both.
+
+## 9. Next phases
+
+Phases 0 to 6 implemented BR-001 to BR-015 and rewrote the README. Validation so far is manual (AGENTS.md, "Definition of done").
+
+### Phase 7: automated tests (pytest)
+
+Goal: every accept and refuse criterion of BR-001 to BR-012 that lives in the Python code has a pytest test, so a change that breaks a rule fails before it reaches a real PR.
+
+Before code:
+
+- An ADR for the test dependency. `pytest` goes into `requirements-dev.txt`; `requirements.txt`, which the workflows and Jenkins install, does not change. The ADR also decides whether a workflow runs the tests: if it does, it runs only in the central repo, on PRs that touch `src/`, `config/*.example.yml` or `tests/`, never from a stub (ADR-0002).
+- AGENTS.md: "Automated tests only when requested" becomes the `pytest` command, and the definition of done adds "pytest passes".
+
+Constraints:
+
+- No network. A fixture replaces `requests.get` and `requests.post` and fails any test that reaches a real URL. HTTP answers come from fakes defined in the test or JSON files under `tests/fixtures/`.
+- No real secrets or data. Payloads and maps use `org/repo`, `jane`, `example.com` (BR-015).
+- Fixed clock. A test that depends on time patches `routines._now` or passes `now` to `waiting_time`, `in_grace` and `last_week`. No extra library for the clock.
+- Each test name carries the rule id, such as `test_br003_commented_review_sends_nothing`, so `pytest -k br003` runs one rule.
+- An autouse fixture checks the captured output of every test: no webhook URL, no token and no email in the log (AGENTS.md, BR-012).
+
+Out of scope for pytest: the job `if:` and the concurrency group (BR-013, BR-014) are GitHub expressions, not Python. actionlint and a real PR keep validating them.
+
+Scenarios:
+
+| Rule | Accept | Refuse |
+|---|---|---|
+| BR-001 | Non-draft PR opened: one channel card with title, author, branch and @mentions; the author is not among the mentioned | Draft PR: no POST (script safeguard) |
+| BR-002 | Review requested from a user: DM to the reviewer. From a team with `SSO_TOKEN`: one DM per member, except the author and bots | Team without `SSO_TOKEN`: logged, no DM |
+| BR-003 | `approved` and `changes_requested`: DM to the author with the matching title | `commented`: no DM |
+| BR-004 | Code comment and conversation comment by someone else: DM with an excerpt cut at 200 characters and the comment link | Comment by the author, by a bot, or on an issue that is not a PR: no DM |
+| BR-005 | Merged and closed without merge, the author's own close included: DM with the matching card | |
+| BR-006 | Order SSO, then `users`, then `email_domain`; the SSO is called once per run, and only when a route needs an email | No source resolves: DM skipped and the log names the login. SSO error: falls back to the user map. Missing `config/user-map.yml`: logged, no @mentions |
+| BR-007 | One card grouped by repo with days open; a repo with no open PR stays off the card | No open PR anywhere: no POST. One repo fails: the others continue. Every repo fails: exit 1 |
+| BR-008 | 10 days open with 5 in draft is not stale at `stale_days: 7`; the backlog card at exactly `backlog_threshold`; the grace period skips the weekend and a later `ready_for_review` cancels it; `mergeable: false` with a human author sends a conflict DM | One PR below the threshold: no backlog card. Bot author or `mergeable: null`: no conflict DM. No `TEAMS_DM_WEBHOOK`: no `mergeable` call |
+| BR-009 | Week bounds from Monday 00:00 to the next Monday 00:00 in the registry timezone; the closed-PR walk stops at the first page older than the week | A head branch that is long-lived does not count. A repo without `base` is skipped with a log |
+| BR-010 | Range from `GIT_PREVIOUS_SUCCESSFUL_COMMIT` to `GIT_COMMIT`; `TEAMS_DEPLOY_WEBHOOK` wins over the channel | First build: only the last commit |
+| BR-011 | `DEPLOY_STATUS=failure`: failure card with the build link and no GitHub call; an empty head leaves out the commit fact | `aborted`: no card, exit 0 |
+| BR-012 | A failed POST on a PR event exits 0; a failed DM posts an error card; a failed routine channel card exits 1; a failed deploy card exits 1 | A failed error card is only logged, with no second error card |
+
+Also covered: the registry defaults and fallbacks (missing file, invalid `timezone`, non-positive numbers, `repos` that is not a map), the card limit of 100 items with "… and N more", and the Markdown escape of PR titles.
+
+Accept for the phase:
+
+- `pytest` passes offline, with no environment variable set.
+- BR-001 to BR-012 each have at least one accept test and, where the table lists one, one refuse test.
+- A test that makes a real HTTP call fails.

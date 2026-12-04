@@ -8,7 +8,7 @@ Template that notifies Microsoft Teams about GitHub PRs (via GitHub Actions) and
 2. `docs/PRD.md`: BR-NNN rules, accept criteria, status of each rule.
 3. `docs/adr/`: decisions already made. Do not contradict an accepted ADR in silence; if the change needs it, stop and ask.
 
-`README.md` is outdated: it describes the earlier copy-per-repo design with the pinned list, and it is not a source of truth. Do not read it for rules and do not edit it. It gets rewritten from the PRD after the BRs are implemented.
+`README.md` is the installation and troubleshooting guide, written from the PRD. It is not a source of truth for rules: when a rule changes, change the PRD first, then the README.
 
 ## Spec before code
 

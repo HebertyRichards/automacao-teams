@@ -1,11 +1,12 @@
-"""Resolve login do GitHub -> e-mail via SAML SSO (GitHub Enterprise).
+"""GitHub login to email through the org SAML SSO (BR-006, ADR-0006).
 
-No SSO, cada usuário do GitHub fica vinculado a uma identidade externa (o e-mail/UPN
-do IdP). Esse vínculo é consultável pela API GraphQL do GitHub em
+With SAML SSO, each GitHub user is linked to an external identity, the
+email or UPN from the IdP. The GraphQL API exposes that link at
 `organization.samlIdentityProvider.externalIdentities`.
 
-Requer um token (PAT ou GitHub App) com escopo `admin:org` (ou `read:org` conforme a
-política) na organização. O `GITHUB_TOKEN` padrão do Actions NÃO tem esse acesso.
+Needs a token (PAT or GitHub App) that can read the org SAML identities:
+`admin:org`, or `read:org` when the org policy allows it. The default Actions
+GITHUB_TOKEN cannot read them.
 """
 
 import requests
@@ -30,7 +31,7 @@ query($org: String!, $cursor: String) {
 
 
 def resolve_emails(org: str, token: str) -> dict[str, str]:
-    """Monta `{login: email}` a partir do SSO. Vazio se faltar org/token/IdP."""
+    """`{login: email}` from the SSO. Empty without org, token or IdP."""
     if not org or not token:
         return {}
 
@@ -53,12 +54,12 @@ def resolve_emails(org: str, token: str) -> dict[str, str]:
 
         if payload.get("errors"):
             msgs = "; ".join(e.get("message", "") for e in payload["errors"])
-            raise RuntimeError(f"Consulta SSO (GraphQL) falhou: {msgs}")
+            raise RuntimeError(f"SSO query (GraphQL) failed: {msgs}")
 
         org_data = (payload.get("data") or {}).get("organization") or {}
         idp = org_data.get("samlIdentityProvider")
         if not idp:
-            print(f"Org '{org}' sem SAML IdP configurado — mapa SSO vazio.")
+            print(f"Org {org} has no SAML IdP; the SSO map is empty.")
             return {}
 
         conn = idp.get("externalIdentities") or {}
