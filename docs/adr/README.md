@@ -11,3 +11,4 @@ One decision per file, numbered in order. An accepted decision is not edited: wh
 | [0005](0005-python-without-build.md) | Python without a build step | Accepted |
 | [0006](0006-email-resolution-order.md) | SSO before the manual map in email resolution | Accepted |
 | [0007](0007-deploy-in-jenkins-post.md) | Deploy card in the Jenkins `post` | Accepted |
+| [0008](0008-secrets-from-the-caller.md) | Secrets come from the caller; a token reads a private central repo | Accepted |

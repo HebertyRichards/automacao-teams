@@ -1,0 +1,6 @@
+# actionlint does not know the job.workflow_* properties yet. They are in the
+# GitHub contexts reference and the reusable workflow needs them (ADR-0001).
+paths:
+  .github/workflows/pr-notify.yml:
+    ignore:
+      - 'property "workflow_(repository|sha)" is not defined'

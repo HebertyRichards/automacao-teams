@@ -1,0 +1,102 @@
+name: Teams PR notify
+
+# Reusable workflow for PR events (ADR-0001). Project repos call it from a
+# stub (examples/notify-stub.yml) pinned by SHA, with `secrets: inherit`.
+# No `schedule` here: scheduled routines run once, in the central repo
+# (ADR-0002).
+#
+# Cost (BR-013, ADR-0002): GitHub bills each job rounded up to one minute and
+# does not bill a skipped job. Every filter the payload can express lives in
+# the job `if:`, so an event that sends no message starts no job. The script
+# repeats some of them as a safeguard; the `if:` decides the cost.
+#
+# Secrets come from the caller (ADR-0008):
+#   TEAMS_CHANNEL_WEBHOOK  required
+#   TEAMS_DM_WEBHOOK       optional, DMs are skipped without it
+#   SSO_TOKEN              optional, email lookup and team members (BR-002, BR-006)
+#   CENTRAL_REPO_TOKEN     only when this repo is private and not the caller
+
+on:
+  workflow_call:
+
+jobs:
+  notify:
+    name: Notify Teams
+    # One condition per rule; string comparisons in expressions ignore case.
+    # A bot is `type == Bot` or a login ending in `[bot]` (CONTEXT.md).
+    #   BR-001 opened, reopened or ready_for_review; not draft; human author.
+    #   BR-005 closed; human author. Closing your own PR still notifies.
+    #   BR-002 review_requested from a team, or from a human user.
+    #   BR-003 review submitted as approved or changes_requested, by a human.
+    #   BR-004 code comment or conversation comment on a PR, by a human who is
+    #          not the PR author.
+    #   BR-003 and BR-004 DM the PR author, so a bot author starts no job.
+    if: >-
+      (github.event_name == 'pull_request' &&
+        github.event.pull_request.user.type != 'Bot' &&
+        !endsWith(github.event.pull_request.user.login, '[bot]') &&
+        ((contains(fromJSON('["opened","reopened","ready_for_review"]'), github.event.action) &&
+          !github.event.pull_request.draft) ||
+        github.event.action == 'closed' ||
+        (github.event.action == 'review_requested' &&
+          (github.event.requested_team.slug != '' ||
+          (github.event.requested_reviewer.type != 'Bot' &&
+          !endsWith(github.event.requested_reviewer.login, '[bot]')))))) ||
+      (github.event_name == 'pull_request_review' &&
+        github.event.action == 'submitted' &&
+        github.event.pull_request.user.type != 'Bot' &&
+        !endsWith(github.event.pull_request.user.login, '[bot]') &&
+        contains(fromJSON('["approved","changes_requested"]'), github.event.review.state) &&
+        github.event.review.user.type != 'Bot' &&
+        !endsWith(github.event.review.user.login, '[bot]')) ||
+      (github.event_name == 'pull_request_review_comment' &&
+        github.event.action == 'created' &&
+        github.event.pull_request.user.type != 'Bot' &&
+        !endsWith(github.event.pull_request.user.login, '[bot]') &&
+        github.event.comment.user.login != github.event.pull_request.user.login &&
+        github.event.comment.user.type != 'Bot' &&
+        !endsWith(github.event.comment.user.login, '[bot]')) ||
+      (github.event_name == 'issue_comment' &&
+        github.event.action == 'created' &&
+        github.event.issue.pull_request.url != '' &&
+        github.event.issue.user.type != 'Bot' &&
+        !endsWith(github.event.issue.user.login, '[bot]') &&
+        github.event.comment.user.login != github.event.issue.user.login &&
+        github.event.comment.user.type != 'Bot' &&
+        !endsWith(github.event.comment.user.login, '[bot]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    # BR-014, ADR-0004: one group per repo, event and action. GitHub keeps one
+    # pending run per group, so a repo-wide group drops the older of two
+    # events that arrive together (ready_for_review + review_requested).
+    concurrency:
+      group: teams-${{ github.repository }}-${{ github.event_name }}-${{ github.event.action }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out the central repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # This workflow's own repo and commit, not the caller's: a caller
+          # pinned to a SHA runs the scripts and config of that SHA.
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          token: ${{ secrets.CENTRAL_REPO_TOKEN || github.token }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install --disable-pip-version-check -q -r requirements.txt
+
+      - name: Notify
+        env:
+          GITHUB_ORG: ${{ github.repository_owner }}
+          SSO_TOKEN: ${{ secrets.SSO_TOKEN }}
+          TEAMS_CHANNEL_WEBHOOK: ${{ secrets.TEAMS_CHANNEL_WEBHOOK }}
+          TEAMS_DM_WEBHOOK: ${{ secrets.TEAMS_DM_WEBHOOK }}
+          USER_MAP_PATH: config/user-map.yml
+        run: python src/main.py

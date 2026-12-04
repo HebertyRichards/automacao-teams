@@ -1,0 +1,30 @@
+# Stub for a project repo: copy to .github/workflows/teams-notify.yml.
+#
+# It declares the events and calls the reusable workflow of the central repo.
+# Every filter lives in the reusable workflow's job `if:` (BR-013), so an event
+# that sends no message starts no job and is not billed. Do not add events
+# here without a rule in the PRD.
+#
+# Replace org/teams-central with the central repo and pin the commit SHA.
+# Secrets reach the reusable workflow through `secrets: inherit`, so they must
+# be visible to this repo: org secrets or secrets of this repo (ADR-0008).
+
+name: Teams notify
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, closed, review_requested]
+  pull_request_review:
+    types: [submitted]
+  pull_request_review_comment:
+    types: [created]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    uses: org/teams-central/.github/workflows/pr-notify.yml@0000000000000000000000000000000000000000 # main on YYYY-MM-DD
+    secrets: inherit

@@ -48,7 +48,7 @@ When a PR is opened, reopened or leaves draft, the channel gets a card with an @
 - Accept: the PR author does not appear among the @mentioned.
 - Refuse: a PR opened as a draft does not start a job.
 - Refuse: a PR by a bot author (`type == Bot` or a login ending in `[bot]`) does not start a job.
-- Today: **partial**. The author is left out of the mentions by email (`src/main.py:68`, called at `src/main.py:130`); the author's email is looked up only when the mention list is not empty. `src/main.py:127` ignores draft inside the script (the job was already billed). The draft and bot filters move to the job `if:` in phase 3 (BR-013).
+- Today: **done**. The author is left out of the mentions by email (`src/main.py:68`, called at `src/main.py:130`); the author's email is looked up only when the mention list is not empty. Draft and bot author are filtered in the job `if:` (`.github/workflows/pr-notify.yml:35`).
 
 #### BR-002 Review requested
 
@@ -57,7 +57,7 @@ When someone requests a review (or requests it again), the reviewer gets a DM.
 - Accept: a review requested from a user; they get a DM with the PR and who requested it.
 - Accept: a review requested from a GitHub team; each member gets a DM, except the PR author. Needs `SSO_TOKEN` with member read access; without it, the case is logged and ignored.
 - Refuse: a bot reviewer (e.g. Copilot) gets nothing.
-- Today: **partial**. `src/main.py:142` handles `requested_reviewer`. A team (`src/main.py:147`) lists its members with `SSO_TOKEN` (`src/github_pr.py:45`) and DMs each one except the author and bots (`src/main.py:84`); without `SSO_TOKEN` it is logged and ignored. The payload has no team members, so those two filters stay in the script. The bot reviewer filter waits for the job `if:` in phase 3 (BR-013).
+- Today: **done**. `src/main.py:142` handles `requested_reviewer`. A team (`src/main.py:147`) lists its members with `SSO_TOKEN` (`src/github_pr.py:45`) and DMs each one except the author and bots (`src/main.py:84`); without `SSO_TOKEN` it is logged and ignored. The payload has no team members, so those two filters stay in the script. A bot reviewer and a bot author are filtered in the job `if:` (`.github/workflows/pr-notify.yml:41`).
 
 #### BR-003 Review submitted
 
@@ -66,7 +66,7 @@ An approved review or a changes-requested review sends a DM to the PR author.
 - Accept: `approved` arrives as "approved your PR"; `changes_requested` arrives as "requested changes".
 - Refuse: a `commented` or `dismissed` review does not start a job.
 - Refuse: a bot review does not start a job.
-- Today: **partial**. The rule is at `src/main.py:151`, but the state filter runs inside the script.
+- Today: **done**. The rule is at `src/main.py:151`. The state and bot filters are in the job `if:` (`.github/workflows/pr-notify.yml:45`); the script keeps the state check as a safeguard.
 
 #### BR-004 PR comment
 
@@ -77,7 +77,7 @@ A comment on the PR by someone else sends a DM to the PR author. It covers both 
 - Refuse: a comment by the author does not start a job.
 - Refuse: a bot comment does not start a job.
 - Refuse: an `issue_comment` on an issue that is not a PR does not start a job.
-- Today: **partial**. `src/main.py:187` sends the code comment DM and `src/main.py:168` sends the conversation comment DM, with the same card. Both filter author and bot inside the script, and the conversation comment also skips an issue that is not a PR (`src/main.py:171`). These filters move to the job `if:` in phase 3 (BR-013).
+- Today: **done**. `src/main.py:187` sends the code comment DM and `src/main.py:168` sends the conversation comment DM, with the same card. Both filter author and bot inside the script, and the conversation comment also skips an issue that is not a PR (`src/main.py:171`). The job `if:` applies the same filters, plus a bot PR author (`.github/workflows/pr-notify.yml:52`, `.github/workflows/pr-notify.yml:59`).
 
 #### BR-005 PR closed
 
@@ -86,7 +86,7 @@ A closed PR sends a DM to the author: "merged" with the branch `source → targe
 - Accept: someone else merges; the author gets a merge DM with both branches.
 - Accept: the author closes or merges their own PR; the author still gets the DM. It confirms the action and records it in the chat.
 - Refuse: bot author; no job.
-- Today: **partial**. `src/main.py:133` already sends a DM on every close. The bot filter is missing.
+- Today: **done**. `src/main.py:133` sends a DM on every close, the author's own included. A bot author is filtered in the job `if:` (`.github/workflows/pr-notify.yml:35`).
 
 #### BR-006 Email resolution
 
@@ -176,12 +176,12 @@ A failed build sends a failure card to the deploy channel with project, environm
 - Accept: a PR event starts at most one job.
 - Accept: no workflow called by the project repos has `schedule`.
 - Refuse: an event with no matching rule does not appear in the stub `on:`.
-- Today: **todo** (ADR-0002).
+- Today: **done**. One job, `notify`, whose `if:` holds every filter of BR-001 to BR-005 (`.github/workflows/pr-notify.yml:34`). The reusable workflow has only `workflow_call` (`.github/workflows/pr-notify.yml:19`), and the stub declares only the events of BR-001 to BR-005 (`examples/notify-stub.yml`, `.github/workflows/notify.yml`).
 
 #### BR-014 Concurrency
 
 - Accept: the concurrency group is per repo, event and action, without `cancel-in-progress`. Leaving draft fires `ready_for_review` and `review_requested` together, and both messages arrive.
-- Today: **todo**. The current group is one per repo (`.github/workflows/notify.yml`), ADR-0004.
+- Today: **done**. `.github/workflows/pr-notify.yml:74`, ADR-0004.
 
 #### BR-015 Neutrality
 
@@ -194,10 +194,11 @@ A failed build sends a failure card to the deploy channel with project, environm
 
 | Name | Type | Where | Required | Used by |
 |---|---|---|---|---|
-| `TEAMS_CHANNEL_WEBHOOK` | secret | central repo and Jenkins | yes | BR-001, BR-007, BR-008, BR-009, BR-012 |
-| `TEAMS_DM_WEBHOOK` | secret | central repo | no | BR-002 to BR-005, BR-008 |
+| `TEAMS_CHANNEL_WEBHOOK` | secret | org or each project repo (ADR-0008), central repo for the routines, and Jenkins | yes | BR-001, BR-007, BR-008, BR-009, BR-012 |
+| `TEAMS_DM_WEBHOOK` | secret | org or each project repo, central repo for the routines | no | BR-002 to BR-005, BR-008 |
 | `TEAMS_DEPLOY_WEBHOOK` | credential | Jenkins | no | BR-010, BR-011 |
-| `SSO_TOKEN` | secret | central repo | no | BR-002 (teams), BR-006 |
+| `SSO_TOKEN` | secret | org or each project repo, central repo for the routines | no | BR-002 (teams), BR-006 |
+| `CENTRAL_REPO_TOKEN` | secret, fine-grained PAT or GitHub App, `Contents: Read` on the central repo | org or each project repo | only when the central repo is private and is not the caller | BR-001 to BR-006 (checkout of the scripts, ADR-0008) |
 | Cross-repo token | GitHub App or fine-grained PAT, `Pull requests: Read` | central repo | only with more than one repo | BR-007 to BR-009 |
 | `GITHUB_TOKEN` | credential | Jenkins | yes for deploy | BR-010 |
 | `config/user-map.yml` | file, created from `config/user-map.example.yml` | central repo | yes | BR-001 to BR-006 |
@@ -222,7 +223,6 @@ Removed: `TEAMS_LIST_WEBHOOK`, `GH_VARS_TOKEN`, the `TEAMS_PR_MESSAGE_ID` variab
 
 ## 8. Open questions (UNKNOWN)
 
-- How the reusable workflow finds its own repo to check out the scripts. Check whether `job.workflow_repository` exists in the `job` context; if it does not, receive the central repo as an `input` of `workflow_call`.
 - Whether a private central repo can be called by project repos of the same org depends on `Settings > Actions > Access`. Document the step in the README.
 - Whether the Power Automate DM flow delivers to a guest user of the tenant. Today the README says it does not; confirm before it becomes a rule.
 - README.md still describes the old design. Rewrite it from this PRD once BR-001 to BR-014 are done.

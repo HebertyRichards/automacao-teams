@@ -32,21 +32,24 @@ Template that notifies Microsoft Teams about GitHub PRs (via GitHub Actions) and
 ## Structure
 
 ```
-.github/workflows/           workflows (today: notify.yml, still on the old model)
-src/main.py                  entry point; routes by event or deploy mode
-src/models.py                GitHub payloads (Pydantic)
-src/settings.py              environment variables
-src/cards.py                 Adaptive Cards
-src/teams.py                 POST to the Power Automate flows
-src/mapping.py               reads config/user-map.yml
-src/sso.py                   login to email via SAML SSO
-src/github_pr.py             open PRs (REST API)
-src/deploy.py                commits of the deploy range
-config/user-map.example.yml  user map template, neutral; the template ships no config/user-map.yml
-config/repos.example.yml     registry template, neutral
-Jenkinsfile                  example deploy notification
-docs/PRD.md                  business rules
-docs/adr/                    decisions
+.github/workflows/pr-notify.yml  reusable workflow for PR events; filters in the job if:
+.github/workflows/notify.yml     this repo calling its own reusable workflow
+.github/actionlint.yaml          actionlint exceptions
+examples/notify-stub.yml         stub a project repo copies
+src/main.py                      entry point; routes by event or deploy mode
+src/models.py                    GitHub payloads (Pydantic)
+src/settings.py                  environment variables
+src/cards.py                     Adaptive Cards
+src/teams.py                     POST to the Power Automate flows
+src/mapping.py                   reads config/user-map.yml
+src/sso.py                       login to email via SAML SSO
+src/github_pr.py                 open PRs (REST API)
+src/deploy.py                    commits of the deploy range
+config/user-map.example.yml      user map template, neutral; the template ships no config/user-map.yml
+config/repos.example.yml         registry template, neutral
+Jenkinsfile                      example deploy notification
+docs/PRD.md                      business rules
+docs/adr/                        decisions
 ```
 
 The target design (central repo, stub, registry, scheduled routines) is in the PRD, section 4, and in ADR-0001.
@@ -66,7 +69,7 @@ TEAMS_CHANNEL_WEBHOOK=... python src/main.py
 NOTIFY_MODE=deploy GITHUB_REPOSITORY=org/repo GITHUB_TOKEN=... \
 DEPLOY_HEAD=<sha> DEPLOY_BASE=<sha> TEAMS_CHANNEL_WEBHOOK=... python src/main.py
 
-actionlint .github/workflows/*.yml               # if installed
+actionlint                                       # if installed; reads .github/actionlint.yaml
 ```
 
 Automated tests only when requested. Validation is manual: a test PR in the repo, the channel and the DM in Teams, and the flow run history in Power Automate.
