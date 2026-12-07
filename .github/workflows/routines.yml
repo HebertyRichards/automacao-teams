@@ -11,9 +11,13 @@ name: Teams routines
 # Secrets of this repo (ADR-0008):
 #   TEAMS_CHANNEL_WEBHOOK  required
 #   TEAMS_DM_WEBHOOK       optional, conflict DMs are skipped without it
-#   SSO_TOKEN              optional, email lookup for the conflict DMs (BR-006)
-#   REPOS_READ_TOKEN       optional, reads the repos of the registry; without
-#                          it, github.token reads only this repo
+#   TEAMS_APP_CLIENT_ID    optional, automatic mode (ADR-0011): the read-only
+#   TEAMS_APP_PRIVATE_KEY  GitHub App whose token reads the repos of the
+#                          registry and the SSO emails of the conflict DMs
+#                          (BR-006)
+#   REPOS_READ_TOKEN       optional, manual mode: a member's PAT that reads the
+#                          repos of the registry. The App token wins; without
+#                          both, github.token reads only this repo
 
 on:
   schedule:
@@ -37,6 +41,9 @@ jobs:
       contents: read
       pull-requests: read
       issues: read
+    env:
+      # A step `if:` cannot read `secrets`; the client id is not a secret.
+      TEAMS_APP_CLIENT_ID: ${{ secrets.TEAMS_APP_CLIENT_ID }}
     # ADR-0004, ADR-0009: one fixed group per routine; a run never cancels
     # another.
     concurrency:
@@ -67,6 +74,22 @@ jobs:
           echo "Routine: $mode"
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
+      # ADR-0011: App token, read-only, for every repo the App is installed
+      # on, revoked at the end of the job. A failure falls back to
+      # REPOS_READ_TOKEN and the user map (BR-012).
+      - name: Create the App token
+        id: app
+        if: env.TEAMS_APP_CLIENT_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ env.TEAMS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TEAMS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-members: read
+          permission-pull-requests: read
+          permission-issues: read
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -82,9 +105,9 @@ jobs:
         env:
           NOTIFY_MODE: ${{ steps.mode.outputs.mode }}
           # Pull requests: Read and Issues: Read on every repo in the registry.
-          GITHUB_TOKEN: ${{ secrets.REPOS_READ_TOKEN || github.token }}
+          GITHUB_TOKEN: ${{ steps.app.outputs.token || secrets.REPOS_READ_TOKEN || github.token }}
           GITHUB_ORG: ${{ github.repository_owner }}
-          SSO_TOKEN: ${{ secrets.SSO_TOKEN }}
+          SSO_TOKEN: ${{ steps.app.outputs.token }}
           TEAMS_CHANNEL_WEBHOOK: ${{ secrets.TEAMS_CHANNEL_WEBHOOK }}
           TEAMS_DM_WEBHOOK: ${{ secrets.TEAMS_DM_WEBHOOK }}
           USER_MAP_PATH: config/user-map.yml

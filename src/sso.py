@@ -4,9 +4,9 @@ With SAML SSO, each GitHub user is linked to an external identity, the
 email or UPN from the IdP. The GraphQL API exposes that link at
 `organization.samlIdentityProvider.externalIdentities`.
 
-Needs a token (PAT or GitHub App) that can read the org SAML identities:
-`admin:org`, or `read:org` when the org policy allows it. The default Actions
-GITHUB_TOKEN cannot read them.
+Needs a token that sees the org SAML identities: the installation token of
+the read-only GitHub App, `Members: read` (automatic mode, ADR-0011). The
+default Actions GITHUB_TOKEN cannot see them.
 """
 
 import requests
@@ -59,7 +59,10 @@ def resolve_emails(org: str, token: str) -> dict[str, str]:
         org_data = (payload.get("data") or {}).get("organization") or {}
         idp = org_data.get("samlIdentityProvider")
         if not idp:
-            print(f"Org {org} has no SAML IdP; the SSO map is empty.")
+            # BR-006: GitHub returns null for all three causes alike.
+            print(f"No SAML IdP visible for org {org}: no SAML SSO on the org, "
+                  "SAML set at the enterprise level, or a token that cannot "
+                  "see it. Using the user map.")
             return {}
 
         conn = idp.get("externalIdentities") or {}

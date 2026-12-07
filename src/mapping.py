@@ -33,6 +33,14 @@ def _mentions(data: dict, key: str) -> list[dict[str, str]]:
     ]
 
 
+def sso_enabled(data: dict) -> bool:
+    """The `sso` switch (BR-006, ADR-0011). Missing or empty: on."""
+    value = data.get("sso")
+    if value is None:
+        return True
+    return str(value).strip().lower() not in ("false", "no", "off", "0")
+
+
 def approvers(data: dict) -> list[dict[str, str]]:
     """People @mentioned on the new PR card (BR-001)."""
     return _mentions(data, "approvers")
@@ -47,13 +55,15 @@ class EmailResolver:
     """GitHub login to Teams email: SSO, then `users`, then `email_domain`.
 
     The SSO map is fetched on the first lookup and kept for the process, so a
-    route that needs no email never queries the SSO (ADR-0006). Logs name the
-    login and the source, never the email.
+    route that needs no email never queries the SSO (ADR-0006). With
+    `sso: false` in the user map, the SSO is never queried (ADR-0011). Logs
+    name the login and the source, never the email.
     """
 
     def __init__(self, org: str, sso_token: str, user_map: dict):
         self._org = org
         self._sso_token = sso_token
+        self._sso_on = sso_enabled(user_map)
         users = user_map.get("users") or {}
         self._users = {str(login).lower(): str(email)
                        for login, email in users.items() if login and email}
@@ -63,7 +73,10 @@ class EmailResolver:
     def _sso_map(self) -> dict[str, str]:
         if self._sso is None:
             self._sso = {}
-            if self._org and self._sso_token:
+            if not self._sso_on:
+                print("SSO off in the user map (sso: false); "
+                      "using the user map.")
+            elif self._org and self._sso_token:
                 try:
                     self._sso = sso.resolve_emails(self._org, self._sso_token)
                 except Exception as exc:  # BR-006: SSO failure is not fatal

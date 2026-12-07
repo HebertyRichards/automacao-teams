@@ -9,7 +9,8 @@ class Settings(BaseSettings):
     github_repository: str = ""
     github_org: str = ""
 
-    # Org SAML SSO lookup (BR-006, ADR-0006). Read access to org members only.
+    # Org SAML SSO lookup and team members (BR-002, BR-006). The workflow
+    # fills it with the read-only App token (ADR-0011); empty in manual mode.
     # The default Actions GITHUB_TOKEN cannot read the SAML identity provider.
     sso_token: str = ""
 

@@ -8,6 +8,9 @@
 # Replace org/teams-central with the central repo and pin the commit SHA.
 # Secrets reach the reusable workflow through `secrets: inherit`, so they must
 # be visible to this repo: org secrets or secrets of this repo (ADR-0008).
+# The GitHub App secrets live in the central repo only (ADR-0011), so the PR
+# events of this repo resolve emails from the user map and do not DM the
+# members of a team review request.
 
 name: Teams notify
 

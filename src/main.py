@@ -49,13 +49,14 @@ def _without_author(mentions: list[dict[str, str]], author: str,
 def _dm_team(event: PullRequestEvent, teams: TeamsClient,
              resolver: EmailResolver, settings: Settings) -> None:
     """BR-002: a review requested from a team DMs each member except the
-    author. Listing members needs SSO_TOKEN; the payload has no members, so
+    author. Listing members needs the App token in SSO_TOKEN (ADR-0011),
+    whatever the `sso` switch says; the payload has no members, so
     the author and bot filters cannot move to the job `if:`."""
     pr = event.pull_request
     slug = event.requested_team.slug
     if not settings.sso_token:
-        print(f"Review requested from team {slug}; SSO_TOKEN not set, "
-              "team members not notified.")
+        print(f"Review requested from team {slug}; SSO_TOKEN not set "
+              "(no App token), team members not notified.")
         return
     if not settings.github_org:
         print(f"Review requested from team {slug}; GITHUB_ORG not set, "

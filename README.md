@@ -68,11 +68,11 @@ cp config/repos.example.yml config/repos.yml
 
 `config/user-map.yml` maps GitHub logins to Teams emails and lists the approvers and reviewer groups mentioned on the new PR card. The email of a person is resolved in this order (BR-006, ADR-0006):
 
-1. the org SAML SSO, when `SSO_TOKEN` is set;
+1. the org SAML SSO, in automatic mode (step 4) and unless the user map says `sso: false`;
 2. `users` in the user map;
 3. `<login>@<email_domain>`, when `email_domain` is set.
 
-A login none of them resolves gets no DM, and the log names the login.
+A login none of them resolves gets no DM, and the log names the login. `sso: false` turns the SSO lookup off even with the App set; a missing `sso` key means `true`.
 
 `config/repos.yml` is the registry: the repos the routines read, the base branch of each one and the routine settings (`timezone`, `backlog_threshold`, `stale_days`). A repo without `base` is left out of the weekly metrics. Without the file, the routines read the central repo only.
 
@@ -82,13 +82,43 @@ A login none of them resolves gets no DM, and the log names the login.
 |---|---|---|---|
 | `TEAMS_CHANNEL_WEBHOOK` | org, or each project repo and the central repo | yes | URL of the channel flow |
 | `TEAMS_DM_WEBHOOK` | same | no; DMs are skipped without it | URL of the DM flow |
-| `SSO_TOKEN` | same | no | Token that reads the org SAML identities and team members. It must not have code scope |
+| `TEAMS_APP_CLIENT_ID` | central repo only | automatic mode | Client ID of the read-only GitHub App |
+| `TEAMS_APP_PRIVATE_KEY` | central repo only | automatic mode | Private key (`.pem`) of the same App |
+| `REPOS_READ_TOKEN` | central repo | manual mode with more than one repo in the registry | PAT of an org member with read access to every repo of the registry |
 | `CENTRAL_REPO_TOKEN` | org or each project repo | only when the central repo is private and is not the caller | Fine-grained PAT or GitHub App with `Contents: Read` on the central repo |
-| `REPOS_READ_TOKEN` | central repo | only with more than one repo in the registry | Fine-grained PAT or GitHub App with `Pull requests: Read` and `Issues: Read` on every repo of the registry |
 
-The reusable workflow gets the secrets of the caller through `secrets: inherit`, not the secrets of the central repo (ADR-0008). Org secrets visible to every project repo are the shortest path. The routines run in the central repo, so it needs the webhooks too.
+The reusable workflow gets the secrets of the caller through `secrets: inherit`, not the secrets of the central repo (ADR-0008). Org secrets visible to every project repo are the shortest path for the webhooks. The routines run in the central repo, so it needs the webhooks too.
 
-The default Actions `GITHUB_TOKEN` cannot read the SAML identity provider, so the SSO lookup needs its own token.
+There is no `SSO_TOKEN` secret. `SSO_TOKEN` is only the variable the workflow fills with the App token.
+
+#### Automatic mode: the read-only GitHub App
+
+An org owner creates the App (org Settings > Developer settings > GitHub Apps > New GitHub App):
+
+- Webhook: off. The App receives no event; it only gives the workflows a token.
+- Repository permissions: `Pull requests: Read` and `Issues: Read`.
+- Organization permissions: `Members: Read`.
+- No write permission. A leaked token then cannot change code, settings or secrets, and it expires within one hour anyway.
+
+Install it on the org, on all repos or on the repos of the registry. Copy its Client ID into `TEAMS_APP_CLIENT_ID`, generate a private key and paste the whole `.pem` into `TEAMS_APP_PRIVATE_KEY`, both in the central repo.
+
+Each job of the central repo turns them into a token (step "Create the App token"), revoked at the end of the job. The workflows ask only read permissions. The token feeds:
+
+- the SSO email lookup (BR-006) and the members of a team review request (BR-002);
+- the routines' reads of every repo in the registry (BR-007 to BR-009), so `REPOS_READ_TOKEN` is not needed.
+
+The SAML identities exist only when the org has SAML SSO (GitHub Enterprise Cloud) set on the org itself. Without it, the App still reads the repos and the emails come from the user map.
+
+The App secrets stay in the central repo, so the PR events of a project repo run without them: their emails come from the user map, and a review requested from a team is logged and skipped. The central repo's own PR events and the routines use the App.
+
+#### Manual mode: user map and a member's PAT
+
+Without the App, emails come from `users` and `email_domain`. For the routines to read more than the central repo, an org member creates `REPOS_READ_TOKEN`:
+
+- fine-grained PAT, resource owner the org, `Pull requests: Read` and `Issues: Read` on the repos of the registry. It can be read-only;
+- or a classic PAT. It needs the `repo` scope to read private repos, and that scope also writes.
+
+When the org uses SAML SSO, authorize the PAT for the org (Settings > Developer settings > Personal access tokens, then "Configure SSO" next to the token). A PAT expires, so someone must renew it; the App token does not need that.
 
 ### 5. Let the project repos call a private central repo
 
@@ -149,10 +179,13 @@ A notification error never fails a PR job (BR-012). Look at the job log first, t
 | `Teams POST failed: HTTP 401` | job log | The flow trigger is not set to "Anyone", or the URL has no `sig` |
 | `TEAMS_DM_WEBHOOK is not set; DM skipped.` | job log | The secret is not visible to the caller repo |
 | `No email for <login>.` | job log | The login is in neither the SSO nor `users`, and `email_domain` is not set |
-| `SSO lookup failed (...)` | job log | `SSO_TOKEN` is invalid or lacks access; the user map was used instead |
-| `Org <org> has no SAML IdP; the SSO map is empty.` | job log | The org has no SAML SSO; the user map was used instead |
+| Step "Create the App token" failed, job green | job log | Wrong `TEAMS_APP_CLIENT_ID` or `TEAMS_APP_PRIVATE_KEY`, or the App is not installed on the org; SSO and team members were skipped and the user map was used |
+| `SSO lookup failed (...)` | job log | The App token lacks `Members: Read` or the query failed; the user map was used instead |
+| `No SAML IdP visible for org <org>: ...` | job log | No SAML SSO on the org, SAML set at the enterprise level, or a token that cannot see it; the user map was used instead |
+| `SSO off in the user map (sso: false); using the user map.` | job log | Expected with `sso: false` |
+| `Review requested from team <slug>; SSO_TOKEN not set (no App token), ...` | job log | A PR event of a project repo (the App secrets live in the central repo only), manual mode, or the App token step failed |
 | `DM to <login> failed (...)` | job log and channel | The DM POST failed; the channel got an error card |
-| `<repo>: not read (...)` | routine log | `REPOS_READ_TOKEN` does not reach that repo; the other repos continue |
+| `<repo>: not read (...)` | routine log | The App is not installed on that repo, or `REPOS_READ_TOKEN` does not reach it; the other repos continue |
 | Job green, DM never arrives | Power Automate run history | The flow answered 202 and failed later, usually because the email is a guest or not in the tenant |
 
 The flow always answers 202 first, so a failure inside Power Automate never shows in Actions.

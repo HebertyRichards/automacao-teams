@@ -13,7 +13,11 @@ name: Teams PR notify
 # Secrets come from the caller (ADR-0008):
 #   TEAMS_CHANNEL_WEBHOOK  required
 #   TEAMS_DM_WEBHOOK       optional, DMs are skipped without it
-#   SSO_TOKEN              optional, email lookup and team members (BR-002, BR-006)
+#   TEAMS_APP_CLIENT_ID    optional, automatic mode (ADR-0011): the read-only
+#   TEAMS_APP_PRIVATE_KEY  GitHub App whose token reads the SSO emails and the
+#                          team members (BR-002, BR-006). They live in the
+#                          central repo only, so a project repo runs without
+#                          them and resolves emails from the user map.
 #   CENTRAL_REPO_TOKEN     only when this repo is private and not the caller
 
 on:
@@ -68,6 +72,9 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+    env:
+      # A step `if:` cannot read `secrets`; the client id is not a secret.
+      TEAMS_APP_CLIENT_ID: ${{ secrets.TEAMS_APP_CLIENT_ID }}
     # BR-014, ADR-0004: one group per repo, event and action. GitHub keeps one
     # pending run per group, so a repo-wide group drops the older of two
     # events that arrive together (ready_for_review + review_requested).
@@ -75,6 +82,20 @@ jobs:
       group: teams-${{ github.repository }}-${{ github.event_name }}-${{ github.event.action }}
       cancel-in-progress: false
     steps:
+      # ADR-0011: App token, read-only and revoked at the end of the job. Only
+      # `members` here: the SSO emails and the team members (BR-002, BR-006).
+      # A failure leaves SSO_TOKEN empty and the user map answers (BR-012).
+      - name: Create the App token
+        id: app
+        if: env.TEAMS_APP_CLIENT_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ env.TEAMS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TEAMS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-members: read
+
       - name: Check out the central repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,7 +116,7 @@ jobs:
       - name: Notify
         env:
           GITHUB_ORG: ${{ github.repository_owner }}
-          SSO_TOKEN: ${{ secrets.SSO_TOKEN }}
+          SSO_TOKEN: ${{ steps.app.outputs.token }}
           TEAMS_CHANNEL_WEBHOOK: ${{ secrets.TEAMS_CHANNEL_WEBHOOK }}
           TEAMS_DM_WEBHOOK: ${{ secrets.TEAMS_DM_WEBHOOK }}
           USER_MAP_PATH: config/user-map.yml

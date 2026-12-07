@@ -2,15 +2,21 @@
 # Copy this file to config/user-map.yml and fill it in. No secrets here:
 # webhook URLs and tokens live in GitHub secrets and Jenkins credentials.
 #
-# How a GitHub login becomes a Teams email (docs/adr/0006):
-#   1. SSO: when SSO_TOKEN is set, the org SAML identity wins.
-#   2. users: below, for logins the SSO does not know, or for everyone
-#      when SSO_TOKEN is not set.
+# How a GitHub login becomes a Teams email (docs/adr/0006, docs/adr/0011):
+#   1. SSO: with the read-only GitHub App set (automatic mode) and `sso` not
+#      false, the org SAML identity wins.
+#   2. users: below, for logins the SSO does not know, or for everyone in
+#      manual mode (no App) or with `sso: false`.
 #   3. email_domain: <login>@<email_domain>, as the last resort.
 # A login none of them resolves gets no DM; the log names the login.
 #
 # Every email must be a native user of the Teams tenant. The Flow bot
 # cannot DM a guest.
+
+# false: never query the SSO, even with the App set; emails come from
+# `users`, then `email_domain`. Missing key: true. The team members of a
+# review request (BR-002) still use the App token.
+sso: true
 
 # GitHub login: Teams email. Login matching ignores case.
 users:
