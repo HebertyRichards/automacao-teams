@@ -10,9 +10,12 @@ Project vocabulary. Code, docs and cards use these names. The full rules live in
 | Project repo | An organization repo that receives the notifications. Has only the stub. |
 | Stub | A short workflow in the project repo. Declares the events and calls the reusable workflow of the central repo, pinned by SHA. |
 | Registry | `config/repos.yml`, created by each installation from `config/repos.example.yml`. The template ships only the example. Lists the repos the scheduled routines walk, the base branch of each and the routine settings. |
-| User map | `config/user-map.yml`, created by each installation from `config/user-map.example.yml`. The template ships only the example. GitHub login to Teams email (`users`), approvers, reviewer groups and `email_domain`. |
+| User map | `config/user-map.yml`, created by each installation from `config/user-map.example.yml`. The template ships only the example. GitHub login to Teams email (`users`), approvers, reviewer groups, `email_domain` and the `sso` switch. |
 | Flow | A Power Automate flow with the trigger "When a Teams webhook request is received". Receives the POST and posts to Teams. There is the channel flow, the DM flow and, optionally, the deploy flow. |
 | Card | Adaptive Card posted by the flow. Built in `src/cards.py`. |
+| Read app | GitHub App created by an org owner with `Members: read` only. A job step turns it into the org read token (ADR-0010). |
+| Org read token | Token the script receives as `SSO_TOKEN`. Reads the SAML identities (BR-006) and team members (BR-002). Comes from the read app, else from the `SSO_TOKEN` secret (a classic PAT of an org owner). |
+| SSO switch | `sso` key of the user map, `true` by default. `false` stops the email lookup in the SSO; `users` and `email_domain` resolve. |
 | Code comment | A comment on a line of the PR diff (`pull_request_review_comment`). |
 | Conversation comment | A comment on the PR conversation tab (`issue_comment` whose issue is a PR). |
 

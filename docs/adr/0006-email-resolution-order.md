@@ -1,6 +1,6 @@
 # ADR-0006: SSO before the manual map in email resolution
 
-Status: Accepted, 2026-12-04
+Status: Accepted, 2026-12-04. Amended by ADR-0010: source of the SSO token and the `sso` switch.
 
 ## Context
 

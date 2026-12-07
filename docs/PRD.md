@@ -27,10 +27,12 @@ The current design was made for a single repo and copied to each project. This h
 - Automatic labels, PR title lint, reviewer rotation.
 - Other chats (Slack, Discord) and CIs other than GitHub Actions and Jenkins.
 - Card translation. Card text is English.
+- DM to a guest of the Teams tenant. The Flow bot DMs only native users; `users` must hold the email of a tenant member, and the SSO only returns org members.
+- Email lookup through Microsoft Graph or any other directory outside GitHub.
 
 ## 4. Usage model
 
-The organization creates its own **central repo** from this template (ADR-0001). The central repo holds the code, `config/user-map.yml`, the repo registry and the scheduled workflows. The template ships only `config/user-map.example.yml` and `config/repos.example.yml`; each installation creates the real files from them in its own central repo. Each project repo adds a short stub that calls the reusable workflow of the central repo. An organization with a single repo uses its own central repo as the caller.
+The organization creates its own **central repo** from this template (ADR-0001). The central repo holds the code, `config/user-map.yml`, the repo registry and the scheduled workflows. The template ships only `config/user-map.example.yml` and `config/repos.example.yml`; each installation creates the real files from them in its own central repo. Each project repo adds a short stub that calls the reusable workflow of the central repo. An organization with a single repo uses its own central repo as the caller. The central repo can be private: its `Settings > Actions > General > Access` allows the org's repos to call it, and the checkout reads it with `CENTRAL_REPO_TOKEN` (ADR-0008).
 
 The Jenkins of each project calls the deploy mode of the same code (BR-010, BR-011). Its pipeline downloads the central repo at a pinned commit SHA (`TEAMS_CENTRAL_REF`), like the Actions stub.
 
@@ -55,7 +57,7 @@ When a PR is opened, reopened or leaves draft, the channel gets a card with an @
 When someone requests a review (or requests it again), the reviewer gets a DM.
 
 - Accept: a review requested from a user; they get a DM with the PR and who requested it.
-- Accept: a review requested from a GitHub team; each member gets a DM, except the PR author. Needs `SSO_TOKEN` with member read access; without it, the case is logged and ignored.
+- Accept: a review requested from a GitHub team; each member gets a DM, except the PR author. Needs the org read token (BR-006, ADR-0010); without it, the case is logged and ignored. The `sso` switch does not turn this off.
 - Refuse: a bot reviewer (e.g. Copilot) gets nothing.
 - Today: **done**. `src/main.py:107` handles `requested_reviewer`. A team (`src/main.py:112`) lists its members with `SSO_TOKEN` (`src/github_pr.py:105`) and DMs each one except the author and bots (`src/main.py:49`); without `SSO_TOKEN` it is logged and ignored. The payload has no team members, so those two filters stay in the script. A bot reviewer and a bot author are filtered in the job `if:` (`.github/workflows/pr-notify.yml:41`).
 
@@ -92,15 +94,29 @@ A closed PR sends a DM to the author: "merged" with the branch `source → targe
 
 The recipient of a DM is the person's Teams email, resolved in this order: org SSO, `users` from `user-map.yml`, the `email_domain` convention (ADR-0006).
 
+The SSO is read with the org read token, which the workflow passes to the script as `SSO_TOKEN` (ADR-0010):
+
+| Source | Who creates it | Reads the SAML identities |
+|---|---|---|
+| GitHub App with `Members: read` only, through `TEAMS_APP_CLIENT_ID` and `TEAMS_APP_PRIVATE_KEY` | an org owner, once | yes |
+| `SSO_TOKEN` secret, classic PAT, `read:org` only, authorized for the org SSO | the PAT owner | only when the PAT belongs to an org owner |
+| none | | no; the user map resolves |
+
+The App wins when both are set. The SAML identities exist only when the org has SAML SSO (GitHub Enterprise Cloud) set on the org itself.
+
 - Accept: with SSO on, the email comes from the SSO even if the login is also in `users`.
 - Accept: the login is not in the SSO, or the SSO is off; the email comes from `users`.
 - Accept: the login is in neither the SSO nor `users`, and `email_domain` is set; the email is `<login>@<email_domain>`.
 - Accept: the SSO is queried only when the route needs a person's email: a DM recipient, or the author of a new PR card to leave them out of the mentions (BR-001).
-- Accept: `config/user-map.example.yml` documents every key. The template ships no `config/user-map.yml`; each installation creates it from the example.
+- Accept: `sso: false` in `config/user-map.yml`, with an org read token set; the SSO is never queried and the email comes from `users`, then `email_domain`. The log shows no SSO lookup.
+- Accept: every token the workflows request for this rule has only read permissions; no `permission-*: write` in `.github/workflows/`.
+- Accept: `config/user-map.example.yml` documents every key, `sso` included. The template ships no `config/user-map.yml`; each installation creates it from the example.
+- Refuse: no `sso` key; the SSO is on.
 - Refuse: no source resolves the login; the DM is skipped and the log names the login.
-- Refuse: the SSO query fails; the script continues with `user-map.yml`.
+- Refuse: the SSO query fails, or the App token cannot be created; the script continues with `user-map.yml` and the job stays green.
+- Refuse: the org query returns no SAML IdP (no SAML on the org, SAML set at the enterprise level, or a token that cannot see it); the log names these causes and the script continues with `user-map.yml`.
 - Refuse: `config/user-map.yml` does not exist; the script logs it and continues with the SSO only, with no @mentions.
-- Today: **done**. `EmailResolver` (`src/mapping.py:46`) resolves SSO, then `users`, then `email_domain` (`src/mapping.py:74`). The SSO is fetched on the first lookup only, once per run, and a failure falls back to the user map (`src/mapping.py:63`). The user map is read once per run and a missing file is logged (`src/mapping.py:15`). Every DM route goes through `send_dm` (`src/notify.py:32`). `config/user-map.example.yml` states the same order, and the template ships no `config/user-map.yml`.
+- Today: **partial**. `EmailResolver` (`src/mapping.py:46`) resolves SSO, then `users`, then `email_domain` (`src/mapping.py:74`). The SSO is fetched on the first lookup only, once per run, and a failure falls back to the user map (`src/mapping.py:63`). The user map is read once per run and a missing file is logged (`src/mapping.py:15`). Every DM route goes through `send_dm` (`src/notify.py:32`). `config/user-map.example.yml` states the same order, and the template ships no `config/user-map.yml`. Missing (phase 8): the App token step in the workflows, the `sso` switch, and the log for an IdP the token cannot see (`src/sso.py:62` says the org has no IdP).
 
 ### Scheduled routines (run once, in the central repo)
 
@@ -198,12 +214,13 @@ A failed build sends a failure card to the deploy channel with project, environm
 | `TEAMS_CHANNEL_WEBHOOK` | secret | org or each project repo (ADR-0008), central repo for the routines, and Jenkins | yes | BR-001, BR-007, BR-008, BR-009, BR-012 |
 | `TEAMS_DM_WEBHOOK` | secret | org or each project repo, central repo for the routines | no | BR-002 to BR-005, BR-008 |
 | `TEAMS_DEPLOY_WEBHOOK` | credential | Jenkins | no | BR-010, BR-011 |
-| `SSO_TOKEN` | secret | org or each project repo, central repo for the routines | no | BR-002 (teams), BR-006 |
+| `TEAMS_APP_CLIENT_ID`, `TEAMS_APP_PRIVATE_KEY` | secrets of a GitHub App with `Members: read` only (ADR-0010) | org or each project repo, central repo for the routines | no | BR-002 (teams), BR-006 |
+| `SSO_TOKEN` | secret, classic PAT of an org owner, `read:org` only, authorized for the org SSO; used when no App is set (ADR-0010) | org or each project repo, central repo for the routines | no | BR-002 (teams), BR-006 |
 | `CENTRAL_REPO_TOKEN` | secret, fine-grained PAT or GitHub App, `Contents: Read` on the central repo | org or each project repo | only when the central repo is private and is not the caller | BR-001 to BR-006 (checkout of the scripts, ADR-0008) |
 | `REPOS_READ_TOKEN` | secret, fine-grained PAT or GitHub App token, `Pull requests: Read` and `Issues: Read` (timeline) on every repo in the registry | central repo | only with more than one repo; `github.token` reads the central repo alone (ADR-0009) | BR-007 to BR-009 |
 | `GITHUB_TOKEN` | credential | Jenkins; reads the project repo and, when private, the central repo | yes for deploy | BR-010 |
 | `TEAMS_CENTRAL_REPO`, `TEAMS_CENTRAL_REF` | Jenkinsfile `environment`; the ref is a commit SHA | Jenkins | yes for deploy | BR-010, BR-011 |
-| `config/user-map.yml` | file, created from `config/user-map.example.yml` | central repo | yes | BR-001 to BR-006 |
+| `config/user-map.yml` | file, created from `config/user-map.example.yml`; its `sso` key (default `true`) turns the SSO lookup off | central repo | yes | BR-001 to BR-006 |
 | `config/repos.yml` | file, created from `config/repos.example.yml` | central repo | yes for routines | BR-007 to BR-009 |
 
 Removed: `TEAMS_LIST_WEBHOOK`, `GH_VARS_TOKEN`, the `TEAMS_PR_MESSAGE_ID` variable and the `/github` command (ADR-0003).
@@ -225,15 +242,22 @@ Removed: `TEAMS_LIST_WEBHOOK`, `GH_VARS_TOKEN`, the `TEAMS_PR_MESSAGE_ID` variab
 
 ## 8. Open questions (UNKNOWN)
 
-- Whether a private central repo can be called by project repos of the same org with only `Settings > Actions > General > Access` and `CENTRAL_REPO_TOKEN`. The README documents the step; confirm it on a real private repo.
-- Whether the Power Automate DM flow delivers to a guest user of the tenant. The README says it does not; confirm before it becomes a rule.
-- Which scope `SSO_TOKEN` needs to read `externalIdentities`. `src/sso.py` says `admin:org`, or `read:org` when the org policy allows it; ADR-0006 says read access to org members. Confirm on a real org and align both.
+- Whether a GitHub App with `Members: read` can list the members of a team (BR-002). The REST reference does not name the permission. Confirm on a real org.
+- Whether an App installation token reads the SAML identities without any SSO authorization step. The GraphQL reference lists the App as a reader; confirm on a real org.
 
 ## 9. Next phases
 
-Phases 0 to 6 implemented BR-001 to BR-015 and rewrote the README. Validation so far is manual (AGENTS.md, "Definition of done").
+Phases 0 to 6 implemented BR-001 to BR-015 and rewrote the README. Phase 7 wrote the org read token and the `sso` switch into BR-006 and ADR-0010. Validation so far is manual (AGENTS.md, "Definition of done").
 
-### Phase 7: automated tests (pytest)
+### Phase 8: org read token and `sso` switch (BR-006, ADR-0010)
+
+| Story | Files | Accept |
+|---|---|---|
+| 8.1 App token step | `.github/workflows/pr-notify.yml`, `.github/workflows/routines.yml` | A step `actions/create-github-app-token`, pinned by SHA, runs only when the App secrets are set, asks only `permission-members: read` and does not stop the job on failure. `SSO_TOKEN` gets the App token, else the `SSO_TOKEN` secret. `actionlint` reports nothing and `grep -rnE "permission-.*: write" .github/workflows` is empty (BR-006, BR-012, BR-013) |
+| 8.2 Token docs and IdP log | `src/sso.py`, `src/settings.py`, `README.md` | `grep -rn "admin:org" src` is empty; an empty `samlIdentityProvider` logs the three causes of BR-006; the README explains the App and the owner PAT (BR-006) |
+| 8.3 `sso` switch | `src/mapping.py`, `config/user-map.example.yml` | With `sso: false` and `SSO_TOKEN` set, no SSO call and the email comes from `users`; without the key, the SSO is on; `python -m py_compile src/*.py` passes (BR-006) |
+
+### Phase 9: automated tests (pytest)
 
 Goal: every accept and refuse criterion of BR-001 to BR-012 that lives in the Python code has a pytest test, so a change that breaks a rule fails before it reaches a real PR.
 
@@ -261,7 +285,7 @@ Scenarios:
 | BR-003 | `approved` and `changes_requested`: DM to the author with the matching title | `commented`: no DM |
 | BR-004 | Code comment and conversation comment by someone else: DM with an excerpt cut at 200 characters and the comment link | Comment by the author, by a bot, or on an issue that is not a PR: no DM |
 | BR-005 | Merged and closed without merge, the author's own close included: DM with the matching card | |
-| BR-006 | Order SSO, then `users`, then `email_domain`; the SSO is called once per run, and only when a route needs an email | No source resolves: DM skipped and the log names the login. SSO error: falls back to the user map. Missing `config/user-map.yml`: logged, no @mentions |
+| BR-006 | Order SSO, then `users`, then `email_domain`; the SSO is called once per run, and only when a route needs an email; `sso: false` with a token set makes no SSO call | No source resolves: DM skipped and the log names the login. SSO error or no IdP visible: falls back to the user map. Missing `config/user-map.yml`: logged, no @mentions. No `sso` key: SSO on |
 | BR-007 | One card grouped by repo with days open; a repo with no open PR stays off the card | No open PR anywhere: no POST. One repo fails: the others continue. Every repo fails: exit 1 |
 | BR-008 | 10 days open with 5 in draft is not stale at `stale_days: 7`; the backlog card at exactly `backlog_threshold`; the grace period skips the weekend and a later `ready_for_review` cancels it; `mergeable: false` with a human author sends a conflict DM | One PR below the threshold: no backlog card. Bot author or `mergeable: null`: no conflict DM. No `TEAMS_DM_WEBHOOK`: no `mergeable` call |
 | BR-009 | Week bounds from Monday 00:00 to the next Monday 00:00 in the registry timezone; the closed-PR walk stops at the first page older than the week | A head branch that is long-lived does not count. A repo without `base` is skipped with a log |

@@ -9,7 +9,8 @@ One decision per file, numbered in order. An accepted decision is not edited: wh
 | [0003](0003-digest-instead-of-pinned-list.md) | Stateless digest instead of the pinned list | Accepted |
 | [0004](0004-concurrency-per-event-and-action.md) | Concurrency per repo, event and action | Accepted |
 | [0005](0005-python-without-build.md) | Python without a build step | Accepted |
-| [0006](0006-email-resolution-order.md) | SSO before the manual map in email resolution | Accepted |
+| [0006](0006-email-resolution-order.md) | SSO before the manual map in email resolution | Accepted, amended by ADR-0010 |
 | [0007](0007-deploy-in-jenkins-post.md) | Deploy card in the Jenkins `post` | Accepted |
 | [0008](0008-secrets-from-the-caller.md) | Secrets come from the caller; a token reads a private central repo | Accepted |
 | [0009](0009-scheduled-routines-workflow.md) | One workflow for the scheduled routines | Accepted |
+| [0010](0010-org-read-token-and-sso-switch.md) | A read-only GitHub App feeds the SSO token; a switch turns the SSO off | Accepted |
