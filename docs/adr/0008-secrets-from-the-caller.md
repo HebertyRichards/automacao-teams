@@ -1,6 +1,6 @@
 # ADR-0008: Secrets come from the caller; a token reads a private central repo
 
-Status: Accepted, 2026-12-04
+Status: Accepted, 2026-12-04. Amended by ADR-0011: no `SSO_TOKEN` secret; the App secrets live in the central repo only.
 
 ## Context
 

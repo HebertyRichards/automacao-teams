@@ -1,6 +1,6 @@
 # ADR-0009: One workflow for the scheduled routines
 
-Status: Accepted, 2026-12-04
+Status: Accepted, 2026-12-04. Amended by ADR-0011: `REPOS_READ_TOKEN` is the token of the manual mode; the App token wins.
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-0010: A read-only GitHub App feeds the SSO token; a switch turns the SSO off
 
-Status: Accepted, 2026-12-07
+Status: Superseded by ADR-0011, 2026-12-07
 
 ## Context
 
