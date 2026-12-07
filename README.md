@@ -201,3 +201,11 @@ GitHub bills each job rounded up to one minute, and these jobs last a few second
 ## Development
 
 See [`AGENTS.md`](AGENTS.md) for the project rules and the commands that simulate a PR event, a routine or a deploy locally.
+
+Run the tests before a PR. They need no network and no secret (ADR-0012):
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest            # all rules
+python -m pytest -k br006   # one rule
+```

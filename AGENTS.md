@@ -51,6 +51,7 @@ src/github_pr.py                 PRs, timeline and team members (REST API)
 src/deploy.py                    commits of the deploy range
 config/user-map.example.yml      user map template, neutral; the template ships no config/user-map.yml
 config/repos.example.yml         registry template, neutral
+tests/                           pytest, offline (ADR-0012); conftest.py fakes HTTP and checks the log
 Jenkinsfile                      example post block for the deploy notification
 docs/PRD.md                      business rules
 docs/adr/                        decisions
@@ -61,8 +62,9 @@ The target design (central repo, stub, registry, scheduled routines) is in the P
 ## Commands
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt               # requirements.txt plus pytest
 python -m py_compile src/*.py                     # minimum check
+python -m pytest                                  # offline; -k br006 runs one rule
 
 # simulate a PR event with a saved payload
 GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH=/tmp/event.json \
@@ -84,11 +86,11 @@ NOTIFY_MODE=digest GITHUB_REPOSITORY=org/repo GITHUB_TOKEN=... TEAMS_CHANNEL_WEB
 actionlint                                       # if installed; reads .github/actionlint.yaml
 ```
 
-Automated tests only when requested. Validation is manual: a test PR in the repo, the channel and the DM in Teams, and the flow run history in Power Automate.
+Tests (ADR-0012): each test name carries its rule id (`test_br006_...`), uses only neutral data and reads the log through the `out` fixture. A test that reaches a URL with no fake route, or logs a webhook, a token or an email, fails. pytest fakes GitHub and Power Automate, so the manual check stays: a test PR in the repo, the channel and the DM in Teams, and the flow run history in Power Automate.
 
 ## Definition of done
 
 - Each accept criterion of the BR was checked on a real PR or build, and so was the refused case.
-- `python -m py_compile src/*.py` passes and `actionlint` reports nothing on the changed workflows.
+- `python -m py_compile src/*.py` and `python -m pytest` pass, and `actionlint` reports nothing on the changed workflows.
 - The BR status in the PRD was updated.
 - No commit without an explicit request.

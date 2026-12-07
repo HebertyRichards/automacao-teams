@@ -15,3 +15,4 @@ One decision per file, numbered in order. An accepted decision is not edited: wh
 | [0009](0009-scheduled-routines-workflow.md) | One workflow for the scheduled routines | Accepted, amended by ADR-0011 |
 | [0010](0010-org-read-token-and-sso-switch.md) | A read-only GitHub App feeds the SSO token; a switch turns the SSO off | Superseded by ADR-0011 |
 | [0011](0011-read-only-app-or-user-map.md) | A read-only GitHub App in the central repo; the user map stays the manual mode | Accepted |
+| [0012](0012-pytest-as-dev-dependency.md) | pytest as a development dependency, run by hand | Accepted |

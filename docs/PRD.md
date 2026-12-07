@@ -246,7 +246,7 @@ Removed: `TEAMS_LIST_WEBHOOK`, `GH_VARS_TOKEN`, the `TEAMS_PR_MESSAGE_ID` variab
 
 ## 9. Next phases
 
-Phases 0 to 6 implemented BR-001 to BR-015 and rewrote the README. Phase 7 wrote the two modes (GitHub App or user map) and the `sso` switch into BR-006 and ADR-0011, and phase 8 implemented them; the open questions of section 8 still need a real org. Validation so far is manual (AGENTS.md, "Definition of done").
+Phases 0 to 6 implemented BR-001 to BR-015 and rewrote the README. Phase 7 wrote the two modes (GitHub App or user map) and the `sso` switch into BR-006 and ADR-0011, and phase 8 implemented them; the open questions of section 8 still need a real org. Phase 9 added the offline pytest suite (ADR-0012); the check on a real PR stays (AGENTS.md, "Definition of done").
 
 ### Phase 8: App token, `sso` switch and docs (BR-006, ADR-0011)
 
@@ -259,6 +259,8 @@ Phases 0 to 6 implemented BR-001 to BR-015 and rewrote the README. Phase 7 wrote
 | 8.5 Rule status | `docs/PRD.md` | BR-006 and BR-002 "Today" lines cite the new `file:line`; BR-006 is **done** |
 
 ### Phase 9: automated tests (pytest)
+
+Status: **done**. ADR-0012, `requirements-dev.txt`, `pytest.ini` and `tests/`: 164 tests, every rule from BR-001 to BR-012 selectable with `-k brNNN`. `tests/conftest.py` fakes `requests.get` and `requests.post`, fails a test that reaches a URL with no fake route, and fails a test whose log holds a webhook, a token or an email; `tests/test_guards.py` proves both guards.
 
 Goal: every accept and refuse criterion of BR-001 to BR-012 that lives in the Python code has a pytest test, so a change that breaks a rule fails before it reaches a real PR.
 
